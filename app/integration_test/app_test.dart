@@ -266,7 +266,9 @@ void main() {
       reason: 'external subtitles',
     );
     await c.selectSubtitle(
-      c.subtitles.firstWhere((s) => s.language == 'en' && s.track == null),
+      c.subtitles.firstWhere(
+        (s) => s.language == 'en' && s.track == null && !s.id.contains('late'),
+      ),
     );
     await c.player.seek(const Duration(milliseconds: 1200));
     await pumpUntil(
@@ -561,6 +563,46 @@ void main() {
           ? 'E2E ok: volume and pause by keys, controls by the mouse'
           : 'E2E ok: volume, brightness and pinch zoom by touch',
     );
+
+    // A copy of the subtitle 4 s late, lined up with the other one, and
+    // still lined up when the episode is opened again. (Every subtitle
+    // picked is a file: none may come back as one "in the video".)
+    expect(
+      c.subtitles.where((s) => s.track != null).map((s) => s.label),
+      isEmpty,
+      reason: 'picked subtitles listed again as in the video',
+    );
+    final late = c.subtitles.firstWhere((s) => s.id.contains('e2e-en-late'));
+    await c.selectSubtitle(late);
+    await c.lineUpSubtitles();
+    expect(c.subtitleSync, isNotNull, reason: 'lined up: ${c.notice}');
+    expect(c.subtitleSync!.offset.inMilliseconds, closeTo(-4000, 300));
+    // Paused at 1.2 s: only the lined-up file has its first line there.
+    await c.player.pause();
+    await c.player.seek(const Duration(milliseconds: 1200));
+    await pumpUntil(
+      tester,
+      () =>
+          c.player.state.subtitle.join(' ').contains('Kinora end-to-end test'),
+      reason: 'lined-up line on time',
+    );
+    await c.player.play();
+    await c.switchTo(c.request);
+    await pumpUntil(
+      tester,
+      () =>
+          c.phase == PlayerPhase.playing &&
+          c.activeSubtitleId == late.id &&
+          c.subtitleSync != null,
+      reason: 'line-up remembered when the episode opens again',
+    );
+    expect(
+      c.subtitles.where((s) => s.track != null).map((s) => s.label),
+      isEmpty,
+      reason: 'phantom tracks after opening again',
+    );
+    // ignore: avoid_print
+    print('E2E ok: a late subtitle lined up, and still after reopening');
 
     // Next episode inside the player.
     await pumpUntil(

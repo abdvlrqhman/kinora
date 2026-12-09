@@ -1098,12 +1098,33 @@ const e2eVideoBase64 =
     '3oABViuK5VeufxxNTV3JJckgnVRuTDRzsiINUc7Iop1UGeERxRA8iI6lmeZEedZk8BxTu2uXv4SK6J2Cu4+zgQC3iveBAfGCAr7w'
     'gQk=';
 
-/// An English subtitle for it.
-const e2eSubtitleSrt = '''1
-00:00:01,000 --> 00:00:04,000
-Kinora end-to-end test
+/// An English subtitle for it: 26 lines at uneven gaps (enough for
+/// subtitle line-up to match), the first at 1-4 s.
+final e2eSubtitleSrt = _srt(0);
 
-2
-00:00:05,000 --> 00:00:09,000
-Subtitles render from external files
-''';
+/// The same subtitle 4 s late, for "Line up automatically".
+final e2eSubtitleLateSrt = _srt(4000);
+
+String _srt(int shiftMs) {
+  String t(int ms) {
+    final h = ms ~/ 3600000, m = ms ~/ 60000 % 60, s = ms ~/ 1000 % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(h)}:${two(m)}:${two(s)},${(ms % 1000).toString().padLeft(3, '0')}';
+  }
+
+  const gaps = [1300, 900, 1700, 1100, 2100, 1500, 800, 1900];
+  final out = StringBuffer();
+  var start = 4800;
+  for (var i = 0; i < 26; i++) {
+    final (from, to, text) = switch (i) {
+      0 => (1000, 4000, 'Kinora end-to-end test'),
+      1 => (start, start + 700, 'Subtitles render from external files'),
+      _ => (start, start + 700, 'Line ${i + 1}'),
+    };
+    if (i > 0) start += gaps[i % gaps.length];
+    out.write(
+      '${i + 1}\n${t(from + shiftMs)} --> ${t(to + shiftMs)}\n$text\n\n',
+    );
+  }
+  return out.toString();
+}

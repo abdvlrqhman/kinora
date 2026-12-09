@@ -199,10 +199,13 @@ final class FakeWorld {
       json = {
         'subtitles': [
           {'id': 'e2e-en', 'url': '$base/sub.srt', 'lang': 'eng'},
+          {'id': 'e2e-en-late', 'url': '$base/sub-late.srt', 'lang': 'eng'},
         ],
       };
     } else if (path == '/sub.srt') {
       text = e2eSubtitleSrt;
+    } else if (path == '/sub-late.srt') {
+      text = e2eSubtitleLateSrt;
     }
     if (json == null && text == null) {
       req.response.statusCode = HttpStatus.notFound;

@@ -1070,9 +1070,14 @@ class PlayerController extends ChangeNotifier {
   Future<void> _onTracks() async {
     unawaited(_readFacts());
     final tracks = player.state.tracks;
+    final added = await _addedSubtitleTracks();
     final embedded = [
       for (final t in tracks.subtitle)
-        if (t.id != 'auto' && t.id != 'no' && !t.uri && !t.data)
+        if (t.id != 'auto' &&
+            t.id != 'no' &&
+            !t.uri &&
+            !t.data &&
+            !added.contains(t.id))
           SubtitleOption(
             id: 'emb:${t.id}',
             language: normalizeLang(t.language),
@@ -1105,6 +1110,25 @@ class PlayerController extends ChangeNotifier {
     _tracksApplied = true;
     unawaited(_loadChapters());
     await _applyRemembered();
+  }
+
+  /// mpv's ids of the subtitle tracks Kinora added from files (each pick
+  /// or line-up adds one). media_kit lists them like the video's own, so
+  /// without this every pick showed up again as "In the video file".
+  Future<Set<String>> _addedSubtitleTracks() async {
+    final p = player.platform;
+    if (p is! NativePlayer) return const {};
+    try {
+      final count = int.tryParse(await p.getProperty('track-list/count')) ?? 0;
+      return {
+        for (var i = 0; i < count; i++)
+          if (await p.getProperty('track-list/$i/type') == 'sub' &&
+              await p.getProperty('track-list/$i/external') == 'yes')
+            await p.getProperty('track-list/$i/id'),
+      };
+    } on Object {
+      return const {};
+    }
   }
 
   String _trackTitle(String? title, String? lang) {
@@ -1490,6 +1514,7 @@ class PlayerController extends ChangeNotifier {
     if (active == null || path == null || liningUp) return;
     liningUp = true;
     notifyListeners();
+    var copies = false;
     try {
       for (final ref in syncReferences(
         subtitles,
@@ -1505,6 +1530,10 @@ class PlayerController extends ChangeNotifier {
           continue;
         }
         if (found == null) continue;
+        if (sameFile(found)) {
+          copies = true;
+          continue;
+        }
         if (activeSubtitleId != active.id) return;
         // The viewer's own delay was a guess at the same thing (Undo
         // brings it back).
@@ -1527,9 +1556,11 @@ class PlayerController extends ChangeNotifier {
         }
         return;
       }
-      notice =
-          'No other subtitle for this video lines up with this one. '
-          'Try “Line is spoken now”.';
+      notice = copies
+          ? 'It already matches the other subtitles for this video. '
+                'Try “Line is spoken now”.'
+          : 'No other subtitle for this video lines up with this one. '
+                'Try “Line is spoken now”.';
     } finally {
       liningUp = false;
       notifyListeners();

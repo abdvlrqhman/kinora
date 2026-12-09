@@ -485,6 +485,11 @@ typedef SubtitleSync = ({Duration offset, double scale, String reference});
 bool nearlyInSync(SubtitleSync s) =>
     s.offset.inMilliseconds.abs() < 700 && (s.scale - 1).abs() < 0.0005;
 
+/// [s] lines up every line to the millisecond: another copy of the same
+/// file (sites share them), which can't say whether it's in sync.
+bool sameFile(SubtitleSync s) =>
+    s.offset.inMilliseconds.abs() < 50 && (s.scale - 1).abs() < 0.0001;
+
 /// "Subtitles moved 2.4 s later" for [s].
 String syncSummary(SubtitleSync s) {
   if ((s.scale - 1).abs() >= 0.0005) {
@@ -513,7 +518,6 @@ List<SubtitleOption> syncReferences(
       if (s.track == null &&
           (s.uri != null || s.load != null) &&
           s.id != active.id &&
-          s.label != active.label &&
           !s.forced &&
           !skip.contains(s.id) &&
           (!auto ||

@@ -79,12 +79,32 @@ void main() {
         'en-hash',
         'en-release',
         'en-group',
+        'ar-copy',
       ]);
       expect(
         syncReferences(all, arabic, auto: false, skip: {'en-os'}).first.id,
         'en-hash',
       );
     });
+  });
+
+  test('a copy of the same file says nothing about sync', () {
+    expect(
+      sameFile((offset: Duration.zero, scale: 1.0, reference: '')),
+      isTrue,
+    );
+    expect(
+      sameFile((
+        offset: const Duration(milliseconds: 500),
+        scale: 1.0,
+        reference: '',
+      )),
+      isFalse,
+    );
+    expect(
+      sameFile((offset: Duration.zero, scale: 25 / 23.976, reference: '')),
+      isFalse,
+    );
   });
 
   group('lining up', () {
