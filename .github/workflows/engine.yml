@@ -67,7 +67,12 @@ jobs:
         if: steps.libs.outputs.cache-hit != 'true' && endsWith(matrix.triplet, '-android')
         run: |
           ndk="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
-          [ -d "$ndk" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" >/dev/null
+          if [ ! -d "$ndk" ]; then
+            # (yes is cut off once the licences are accepted; under pipefail
+            # that alone failed the step: judge by the NDK being there.)
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" | tail -5
+            [ -d "$ndk" ] || { echo "::error::NDK $ANDROID_NDK_VERSION didn't install"; exit 1; }
+          fi
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v6
