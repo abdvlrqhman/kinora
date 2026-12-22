@@ -70,7 +70,8 @@ everywhere.
   unwatched.
 - **Ratings.** Rate a whole show or movie: Not for me, I like it or Love it.
   Titles you don't like stay out of your suggestions.
-- **Backup.** Move your sources and keys to another device as a code locked
+- **Backup.** Your sources, keys, My list, ratings, settings and what you
+  watched, moved to another device (or kept safe) as a code locked
   with a passphrase you choose. Kinora keeps no copy anywhere.
 - **On your computer too.** A Windows app in its own window, with a sidebar,
   keyboard shortcuts (Space, the arrows, F for full screen, Ctrl+K to
@@ -136,7 +137,7 @@ page, with what changed.
 
    Keys stay in the device's secure storage (Keychain, Keystore or the
    Windows credential store).
-4. Moving from another device? Restore your sources and keys from a backup
+4. Moving from another device? Restore everything from a backup
    code on the sources step.
 
 ## Privacy

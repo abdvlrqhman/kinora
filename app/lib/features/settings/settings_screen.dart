@@ -90,7 +90,7 @@ class SettingsScreen extends ConsumerWidget {
           label: 'Backup',
 
           icon: Icons.settings_backup_restore_rounded,
-          value: 'Move your sources and keys to another device',
+          value: 'Save or move everything but downloads',
           onTap: () => go('backup'),
         ),
         const SectionTitle('Watching'),

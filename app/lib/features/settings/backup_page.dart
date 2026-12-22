@@ -10,8 +10,8 @@ import '../../ui/tokens.dart';
 import '../../ui/widgets/sheet.dart';
 import 'widgets/settings_ui.dart';
 
-/// Settings › Backup: carry sources and keys to another device as a code
-/// locked with a passphrase.
+/// Settings › Backup: carry everything but the downloads to another device
+/// as a code locked with a passphrase.
 class BackupPage extends StatelessWidget {
   const BackupPage({super.key});
 
@@ -20,9 +20,10 @@ class BackupPage extends StatelessWidget {
     title: 'Backup',
     children: [
       Note(
-        'Move your sources and keys to another phone or computer. They '
-        'travel as a code locked with a passphrase you choose. Kinora keeps '
-        'no copy anywhere.',
+        'Your sources, keys, My list, ratings, settings and the last 2,000 '
+        'videos you watched, as a code locked with a passphrase you choose. '
+        'Kinora keeps no copy: save the code somewhere safe, or paste it on '
+        'another phone or computer. Downloads aren’t in it.',
       ),
       SectionTitle('Back up'),
       _MakeBackup(),
@@ -124,8 +125,7 @@ class _MakeBackupState extends ConsumerState<_MakeBackup> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Note(
-            'Copied: ${_plural(held.sources, 'source')} and '
-            '${_plural(held.keys, 'key')}. Paste the code on your other '
+            'Copied: ${_contents(held)}. Paste the code on your other '
             'device in Settings › Backup › Restore, with the same '
             'passphrase. Without the passphrase it can’t be opened.',
           ),
@@ -248,10 +248,10 @@ class _RestoreState extends ConsumerState<RestoreBackupPanel> {
     try {
       final data = await BackupCode.open(_code.text, _pass.text);
       final r = await ref.read(backupServiceProvider).restore(data);
-      done = r.sources == 0 && r.keys == 0
-          ? 'Nothing new: this device already has everything in the backup.'
-          : 'Restored ${_plural(r.sources, 'source')} and '
-                '${_plural(r.keys, 'key')}.';
+      done = r == (sources: 0, keys: 0, titles: 0, watched: 0)
+          ? 'Nothing new: this device already has everything in the backup. '
+                'Its settings are now the backup’s.'
+          : 'Restored ${_contents(r)}.';
     } on BackupException catch (e) {
       error = e.message;
     } on Object {
@@ -315,3 +315,15 @@ class _RestoreState extends ConsumerState<RestoreBackupPanel> {
 }
 
 String _plural(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
+
+/// "2 sources, 3 keys, 14 titles in My list and 230 watched videos".
+String _contents(Restored r) {
+  final parts = [
+    _plural(r.sources, 'source'),
+    _plural(r.keys, 'key'),
+    if (r.titles > 0) '${_plural(r.titles, 'title')} in My list',
+    if (r.watched > 0) _plural(r.watched, 'watched video'),
+  ];
+  final last = parts.removeLast();
+  return '${parts.join(', ')} and $last';
+}

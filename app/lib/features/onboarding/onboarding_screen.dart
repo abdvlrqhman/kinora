@@ -523,7 +523,7 @@ class _RestoreRow extends StatelessWidget {
   Widget build(BuildContext context) => ActionRow(
     icon: Icons.settings_backup_restore_rounded,
     label: 'Moving from another device?',
-    detail: 'Restore your sources and keys from a backup code.',
+    detail: 'Restore your sources, list and history from a backup code.',
     onTap: () => unawaited(showRestoreSheet(context)),
   );
 }
