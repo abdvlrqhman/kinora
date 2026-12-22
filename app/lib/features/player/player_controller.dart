@@ -62,7 +62,10 @@ class PlayerController extends ChangeNotifier {
         logLevel: MPVLogLevel.warn,
       ),
     );
-    video = VideoController(player);
+    video = VideoController(
+      player,
+      configuration: VideoControllerConfiguration(vo: debugVideoOutput),
+    );
     _subs = [
       player.stream.error.listen(_onPlayerError),
       player.stream.duration.listen((d) {
@@ -267,6 +270,12 @@ class PlayerController extends ChangeNotifier {
         : FailureAction.versions;
     notifyListeners();
   }
+
+  /// mpv's video output, when a test needs another: Android's emulator
+  /// refuses every surface mpv asks for (EGL_BAD_ATTRIBUTE), and the video
+  /// is then dropped.
+  @visibleForTesting
+  static String? debugVideoOutput;
 
   /// The most recent controller, for integration tests.
   @visibleForTesting

@@ -229,6 +229,9 @@ void main() {
     expect(result.best, isNotNull, reason: result.message);
     expect(result.best!.headline, startsWith('1080p WEB-DL'));
 
+    // (Android: nothing is drawn, only decoded. See debugVideoOutput.)
+    if (Platform.isAndroid) PlayerController.debugVideoOutput = 'null';
+
     // Play S1 E1.
     unawaited(
       container
@@ -635,6 +638,12 @@ void main() {
       () => c.request.episode == 2 && c.phase == PlayerPhase.playing,
       reason: 'next episode playing',
     );
+    await pumpUntil(
+      tester,
+      () => c.player.state.position > const Duration(milliseconds: 500),
+      timeout: const Duration(seconds: 30),
+      reason: 'and moving on',
+    );
     // The remembered subtitle language follows to the next episode.
     await pumpUntil(
       tester,
@@ -903,6 +912,22 @@ void main() {
     expect(dying.stalled, isFalse);
     // ignore: avoid_print
     print('E2E ok: a dead link gave way to another version at $diedAt');
+    // The player drops the video without a word: it opens again by itself.
+    await (dying.player.platform! as NativePlayer).command(['stop']);
+    final droppedAt = dying.player.state.position;
+    await pumpUntil(
+      tester,
+      () =>
+          dying.phase == PlayerPhase.playing &&
+          dying.player.state.position >
+              droppedAt + const Duration(milliseconds: 300),
+      timeout: const Duration(seconds: 20),
+      reason: 'a dropped video opens again where it was',
+      state: () =>
+          '${dying.phase} ${dying.error} ${dying.player.state.position} '
+          'after $droppedAt',
+    );
+    expect(droppedAt, greaterThanOrEqualTo(diedAt));
     container.read(routerProvider).pop();
     await tester.pump(const Duration(seconds: 1));
 
