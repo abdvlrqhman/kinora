@@ -28,6 +28,7 @@ import '../../ui/widgets/media.dart' show runtimeMinutes;
 import '../../services/skip_times.dart';
 import '../../services/subtitle_option.dart';
 import '../../services/subtitles_service.dart';
+import 'sleep_timer.dart';
 import 'stall_watch.dart';
 
 /// What the failure screen should offer.
@@ -74,7 +75,10 @@ class PlayerController extends ChangeNotifier {
       player.stream.completed.listen((done) {
         if (done) unawaited(_onCompleted());
       }),
-      player.stream.playing.listen((_) => notifyListeners()),
+      player.stream.playing.listen((playing) {
+        if (playing) asleep = false; // the viewer is back
+        notifyListeners();
+      }),
       player.stream.position.listen(_onPosition),
     ];
     _castSub = _ref.listen(castServiceProvider, (_, _) {});
@@ -308,7 +312,29 @@ class PlayerController extends ChangeNotifier {
   List<({String title, Duration start})> chapters = const [];
 
   /// Whether Up Next may start the next episode by itself.
-  bool get autoplayNext => _settings.autoplayNext;
+  bool get autoplayNext => _settings.autoplayNext && !sleep.atEnd;
+
+  /// Pauses later, for falling asleep to; kept across episodes.
+  late final sleep = SleepTimer(onSleep: _fallAsleep);
+
+  /// The sleep timer paused it: the screen may turn off.
+  bool asleep = false;
+
+  void _fallAsleep() {
+    Log.i('player', 'sleep timer: paused');
+    asleep = true;
+    notice = 'Sleep timer: paused';
+    final cast = _ref.read(castServiceProvider);
+    if (cast.phase == CastPhase.playing) unawaited(cast.togglePlay());
+    unawaited(player.pause());
+    unawaited(_saveProgress());
+    notifyListeners();
+  }
+
+  void setSleep(void Function(SleepTimer) change) {
+    change(sleep);
+    notifyListeners();
+  }
 
   /// Up Next is offered near the end of an episode.
   bool upNextDismissed = false;
@@ -436,6 +462,7 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       await player.open(
         Media(src.uri.toString(), httpHeaders: src.headers, start: start),
+        play: !asleep, // (time was up while it was being prepared)
       );
       _stage = 'opened';
       if (gen != _generation || _disposed) return;
@@ -1078,11 +1105,9 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (sleep.videoEnded()) return;
     // Never move on to episodes nobody is looking at.
-    if (nextEpisode != null &&
-        _settings.autoplayNext &&
-        !upNextDismissed &&
-        _visible) {
+    if (nextEpisode != null && autoplayNext && !upNextDismissed && _visible) {
       await playNext();
     }
   }
@@ -2005,6 +2030,7 @@ class PlayerController extends ChangeNotifier {
     _saveTimer?.cancel();
     _statusTimer?.cancel();
     _stallTimer?.cancel();
+    sleep.off();
     for (final s in _subs) {
       unawaited(s.cancel());
     }

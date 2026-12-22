@@ -604,6 +604,25 @@ void main() {
     // ignore: avoid_print
     print('E2E ok: a late subtitle lined up, and still after reopening');
 
+    // The sleep timer pauses, and playing on wakes it.
+    c.upNextDismissed = true; // (its countdown would move on meanwhile)
+    c.setSleep((t) => t.after(const Duration(seconds: 1)));
+    await pumpUntil(
+      tester,
+      () => c.asleep && !c.player.state.playing,
+      timeout: const Duration(seconds: 10),
+      reason: 'the sleep timer pauses',
+    );
+    expect(c.sleep.on, isFalse);
+    await c.player.seek(const Duration(seconds: 1));
+    await c.player.play();
+    await pumpUntil(
+      tester,
+      () => !c.asleep,
+      timeout: const Duration(seconds: 10),
+      reason: 'playing again',
+    );
+
     // Next episode inside the player.
     await pumpUntil(
       tester,

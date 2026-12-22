@@ -20,6 +20,7 @@ import '../../title/episodes.dart';
 import '../../../services/subtitle_option.dart';
 import '../gestures.dart';
 import '../player_controller.dart';
+import '../sleep_timer.dart';
 
 /// A glass panel that slides in from the right edge.
 class SidePanel extends StatelessWidget {
@@ -547,6 +548,61 @@ class SpeedPanel extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Pauses after a while, for falling asleep to.
+class SleepPanel extends StatelessWidget {
+  const SleepPanel({
+    super.key,
+    required this.timer,
+    required this.episode,
+    required this.onChange,
+    required this.onClose,
+  });
+
+  final SleepTimer timer;
+
+  /// An episode is playing (else a movie).
+  final bool episode;
+  final ValueChanged<void Function(SleepTimer)> onChange;
+  final VoidCallback onClose;
+
+  static const minutes = [15, 30, 45, 60, 90];
+
+  @override
+  Widget build(BuildContext context) {
+    void choose(void Function(SleepTimer) change) {
+      onChange(change);
+      onClose();
+    }
+
+    final left = timer.at == null ? null : timer.left(DateTime.now());
+    return SidePanel(
+      title: 'Sleep timer',
+      onClose: onClose,
+      child: ListView(
+        children: [
+          if (left != null) _Note('Pauses in $left.'),
+          _Choice(
+            label: 'Off',
+            selected: !timer.on,
+            onTap: () => choose((t) => t.off()),
+          ),
+          for (final m in minutes)
+            _Choice(
+              label: '$m minutes',
+              selected: false,
+              onTap: () => choose((t) => t.after(Duration(minutes: m))),
+            ),
+          _Choice(
+            label: episode ? 'When this episode ends' : 'When the movie ends',
+            selected: timer.atEnd,
+            onTap: () => choose((t) => t.atVideoEnd()),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Heading extends StatelessWidget {

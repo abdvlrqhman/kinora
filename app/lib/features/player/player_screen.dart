@@ -35,7 +35,7 @@ import 'widgets/scrubber.dart';
 import 'widgets/stalled_offer.dart';
 import 'widgets/subtitle_overlay.dart';
 
-enum _Panel { none, tracks, episodes, speed, versions, cast }
+enum _Panel { none, tracks, episodes, speed, sleep, versions, cast }
 
 /// Full-screen player for streams and downloads alike.
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -71,6 +71,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   /// The last cast failure already shown, so each shows once.
   String? _castNoticeShown;
+
+  /// The sleep timer paused it, and the screen may turn off.
+  bool _asleep = false;
 
   /// Whether this player had a cast going at the last change.
   bool _castWasActive = false;
@@ -147,6 +150,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (video != _zoomedVideo) {
       _zoomedVideo = video;
       _zoom = 1;
+    }
+    if (c.asleep != _asleep) {
+      _asleep = c.asleep;
+      unawaited(WakelockPlus.toggle(enable: !_asleep));
     }
     final notice = c.notice;
     if (notice != null) {
@@ -732,6 +739,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         controller: c,
                         onClose: _closePanel,
                       ),
+                      _Panel.sleep => SleepPanel(
+                        timer: c.sleep,
+                        episode: c.request.isEpisode,
+                        onChange: c.setSleep,
+                        onClose: _closePanel,
+                      ),
                       _Panel.cast => CastPanel(
                         controller: c,
                         onClose: _closePanel,
@@ -1086,6 +1099,24 @@ class _Controls extends StatelessWidget {
                         label: '${c.rate}×',
                         semanticLabel: 'Playback speed ${c.rate} times',
                         onPressed: () => onPanel(_Panel.speed),
+                      ),
+                    const SizedBox(width: KSpace.x2),
+                    if (c.sleep.left(DateTime.now()) case final left?)
+                      GlassButton(
+                        label: left,
+                        icon: Icons.bedtime_rounded,
+                        compact: true,
+                        semanticLabel: c.sleep.atEnd
+                            ? 'Sleep timer, pauses when this ends'
+                            : 'Sleep timer, $left left',
+                        onPressed: () => onPanel(_Panel.sleep),
+                      )
+                    else
+                      GlassIconButton(
+                        icon: Icons.bedtime_outlined,
+                        label: 'Sleep timer',
+                        onPressed: () => onPanel(_Panel.sleep),
+                        size: 44,
                       ),
                     const SizedBox(width: KSpace.x2),
                     GlassIconButton(
