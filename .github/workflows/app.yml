@@ -157,8 +157,6 @@ jobs:
     needs: [check, engine]
     runs-on: macos-26
     timeout-minutes: 60
-    # New: it doesn't hold back a release until it has proven steady.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -338,7 +336,6 @@ jobs:
     needs: [check, engine]
     runs-on: windows-2025
     timeout-minutes: 50
-    continue-on-error: true
     defaults:
       run:
         shell: bash
