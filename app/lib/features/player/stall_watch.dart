@@ -34,3 +34,46 @@ final class StallWatch {
   static bool cutShort(Duration position, Duration length) =>
       position < length * 0.9 && length - position > const Duration(minutes: 1);
 }
+
+/// What to do about a video the player let go of.
+enum Dropped { no, reopen, giveUp }
+
+/// Notices when the player drops a video that was playing (Android can
+/// refuse it a surface to draw on): it holds no file any more, says nothing,
+/// and the picture just stays frozen.
+final class DropWatch {
+  /// Reopened this often without playing on, it won't work.
+  static const tries = 2;
+
+  int _empty = 0;
+  int _reopened = 0;
+  Duration? _from;
+
+  /// Asked every second while a video should be open. [empty]: the player
+  /// holds no file. (Twice in a row: it's also empty for a moment between
+  /// two files.) [at]: where the video was.
+  Dropped check({required bool empty, required Duration at}) {
+    if (!empty) {
+      _empty = 0;
+      // Playing on again: a later drop gets its own tries.
+      if (_from case final from? when at > from + const Duration(seconds: 3)) {
+        _from = null;
+        _reopened = 0;
+      }
+      return Dropped.no;
+    }
+    if (++_empty < 2) return Dropped.no;
+    _empty = 0;
+    if (_reopened >= tries) return Dropped.giveUp;
+    _reopened++;
+    _from = at;
+    return Dropped.reopen;
+  }
+
+  /// Another video starts.
+  void reset() {
+    _empty = 0;
+    _reopened = 0;
+    _from = null;
+  }
+}

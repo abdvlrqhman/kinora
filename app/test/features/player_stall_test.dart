@@ -73,4 +73,53 @@ void main() {
     await tester.tap(find.text('Try another version'));
     expect(tried, 1);
   });
+
+  group('a video the player dropped', () {
+    const here = Duration(minutes: 12);
+    Dropped check(DropWatch w, {bool empty = true, Duration at = here}) =>
+        w.check(empty: empty, at: at);
+
+    test('is opened again, not at the first empty second', () {
+      final w = DropWatch();
+      expect(check(w), Dropped.no);
+      expect(check(w), Dropped.reopen);
+    });
+
+    test('empty between two files is nothing', () {
+      final w = DropWatch();
+      for (var i = 0; i < 5; i++) {
+        expect(check(w), Dropped.no);
+        expect(check(w, empty: false), Dropped.no);
+      }
+    });
+
+    test('that never plays on is given up after two tries', () {
+      final w = DropWatch();
+      final said = [for (var i = 0; i < 6; i++) check(w)];
+      expect(said.where((d) => d == Dropped.reopen), hasLength(2));
+      expect(said.last, Dropped.giveUp);
+    });
+
+    test('that played on has all its tries again', () {
+      final w = DropWatch();
+      for (var i = 0; i < 4; i++) {
+        check(w);
+      }
+      // Open, but not past where it was: still the same trouble.
+      check(w, empty: false);
+      check(w, empty: false, at: here + const Duration(seconds: 4));
+      check(w);
+      expect(check(w), Dropped.reopen);
+    });
+
+    test('another video starts afresh', () {
+      final w = DropWatch();
+      for (var i = 0; i < 4; i++) {
+        check(w);
+      }
+      w.reset();
+      check(w);
+      expect(check(w), Dropped.reopen);
+    });
+  });
 }

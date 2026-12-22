@@ -345,6 +345,8 @@ class PlayerController extends ChangeNotifier {
   Timer? _statusTimer;
   Timer? _stallTimer;
   final _stall = StallWatch();
+  final _drop = DropWatch();
+  String? _dropVideo;
 
   /// The stream died mid-way: another version is offered.
   bool stalled = false;
@@ -409,6 +411,8 @@ class PlayerController extends ChangeNotifier {
     _broken.clear();
     _stallTimer?.cancel();
     _stall.reset();
+    if (_dropVideo != req.videoId) _drop.reset();
+    _dropVideo = req.videoId;
     stalled = false;
     chapters = const [];
     skipTimes = noSkipTimes;
@@ -992,6 +996,39 @@ class PlayerController extends ChangeNotifier {
     stalled = dead;
     if (dead) Log.w('player', 'the stream stopped arriving');
     notifyListeners();
+  }
+
+  /// Opens the video again, from the same moment, when the player dropped it.
+  Future<void> _checkDropped() async {
+    final p = player.platform;
+    if (p is! NativePlayer || !_started || phase != PlayerPhase.playing) return;
+    final gen = _generation;
+    final bool empty;
+    try {
+      empty = await p.getProperty('idle-active') == 'yes';
+    } on Object {
+      return; // closing
+    }
+    if (_disposed || gen != _generation || source == null) return;
+    // (Dropped before it showed anything: where it was to start.)
+    final now = player.state.position;
+    final at = now > Duration.zero ? now : _request.startAt ?? Duration.zero;
+    switch (_drop.check(empty: empty, at: at)) {
+      case Dropped.no:
+        break;
+      case Dropped.reopen:
+        Log.w('player', 'the player dropped the video: opening it again');
+        await switchTo(_request.copyWith(startAt: at));
+      case Dropped.giveUp:
+        Log.w('player', 'the player keeps dropping the video');
+        _stallTimer?.cancel();
+        phase = PlayerPhase.failed;
+        error =
+            'The video couldn’t be shown. Try again, or choose another '
+            'version.';
+        failureAction = FailureAction.versions;
+        notifyListeners();
+    }
   }
 
   Future<void> playNext() async {
@@ -1833,12 +1870,12 @@ class PlayerController extends ChangeNotifier {
     final src = source;
     _stallTimer?.cancel();
     // (A pasted link has no other version to offer.)
-    if (src?.kind != PlaybackKind.local && !_isLink(_request.videoId)) {
-      _stallTimer = Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => _checkStall(),
-      );
-    }
+    final others =
+        src?.kind != PlaybackKind.local && !_isLink(_request.videoId);
+    _stallTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (others) _checkStall();
+      unawaited(_checkDropped());
+    });
     if (src?.kind != PlaybackKind.torrent) {
       engineStats = null;
       return;
