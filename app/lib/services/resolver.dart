@@ -262,11 +262,24 @@ Future<ResolveResult> _resolve(Ref ref, VideoRef video) async {
     );
   }
 
-  // 1. Ask every source at once.
+  // 1. Ask every source at once. A slow one doesn't hold up Play once a
+  // good version is in: its answer is ranked in when it comes.
   final query = ref
       .read(aggregatorProvider)
       .streams(streamAddons, video.type, video.videoId);
-  final perAddon = await query.results.toList();
+  final complete = ref.read(_askAllProvider);
+  final perAddon = await firstAnswers(
+    query.results,
+    total: streamAddons.length,
+    good: (s) => goodVersion(s, _resolution(settings.maxResolution)),
+    // Once: the second time waits for all of them, so it always settles.
+    waitForAll: complete.remove(video),
+    onLate: (late) {
+      if (!ref.mounted || !late.any((r) => r.items.isNotEmpty)) return;
+      complete.add(video);
+      ref.invalidateSelf();
+    },
+  );
   final failed = perAddon.where((r) => r.error != null).length;
   final rejection = perAddon
       .map((r) => r.error)
@@ -315,23 +328,24 @@ Future<ResolveResult> _resolve(Ref ref, VideoRef video) async {
             .take(70))
       e.stream.infoHash!,
   ];
-  var live = <String, SwarmStats>{};
-  if (hashes.isNotEmpty) {
+  Future<Map<String, SwarmStats>> scrape() async {
+    if (hashes.isEmpty) return const {};
     try {
-      live = await ref.read(swarmLookupProvider)(hashes, {
+      return await ref.read(swarmLookupProvider)(hashes, {
         for (final v in byId.values)
           for (final t in v.stream.trackers) ?Uri.tryParse(t),
       });
     } on Object catch (e) {
       Log.d('resolve', 'scrape failed: $e');
+      return const {};
     }
   }
 
   // 4. Subtitle fit for each release in the user's languages.
-  var fit = <String, Map<String, double>>{};
-  if (settings.subtitleLanguages.isNotEmpty) {
+  Future<Map<String, Map<String, double>>> subtitleFit() async {
+    if (settings.subtitleLanguages.isEmpty) return const {};
     try {
-      fit = await ref
+      return await ref
           .read(subtitleFitProvider)(video, {
             for (final e in byId.entries)
               e.key: e.value.stream.filename ?? e.value.parsed.raw,
@@ -339,8 +353,12 @@ Future<ResolveResult> _resolve(Ref ref, VideoRef video) async {
           .timeout(const Duration(seconds: 6));
     } on Object catch (e) {
       Log.d('resolve', 'subtitle fit unavailable: $e');
+      return const {};
     }
   }
+
+  // (Both at once: neither needs the other.)
+  final (live, fit) = await (scrape(), subtitleFit()).wait;
 
   // 5. Rank.
   final now = DateTime.now();
@@ -400,6 +418,73 @@ Future<ResolveResult> _resolve(Ref ref, VideoRef video) async {
         ? 'The versions found are for other episodes or can’t play here.'
         : null,
   );
+}
+
+/// Videos whose next look waits for every source (see [firstAnswers]).
+final _askAllProvider = Provider<Set<VideoRef>>((ref) => {});
+
+/// How long the other sources get once a good version is in.
+const lateSourceGrace = Duration(seconds: 2);
+
+/// The answers of [total] sources, as they stand [grace] after one of them
+/// had a [good] version, or once all have answered. What comes in later goes
+/// to [onLate], all together, when the last one is in.
+Future<List<AddonResult<StreamItem>>> firstAnswers(
+  Stream<AddonResult<StreamItem>> results, {
+  required int total,
+  required bool Function(StreamItem) good,
+  required void Function(List<AddonResult<StreamItem>>) onLate,
+  bool waitForAll = false,
+  Duration grace = lateSourceGrace,
+}) {
+  final early = <AddonResult<StreamItem>>[];
+  final late = <AddonResult<StreamItem>>[];
+  final done = Completer<List<AddonResult<StreamItem>>>();
+  Timer? timer;
+  void finish() {
+    timer?.cancel();
+    if (!done.isCompleted) done.complete(early);
+  }
+
+  results.listen(
+    (r) {
+      if (done.isCompleted) {
+        late.add(r);
+        return;
+      }
+      early.add(r);
+      if (early.length == total) return finish();
+      if (!waitForAll && timer == null && r.items.any(good)) {
+        timer = Timer(grace, finish);
+      }
+    },
+    onDone: () {
+      finish();
+      if (late.isNotEmpty) onLate(late);
+    },
+  );
+  return done.future;
+}
+
+/// Whether [s] is worth starting without hearing from every source: as
+/// sharp as the viewer's limit [max] (1080p is enough under a higher one)
+/// and instant, or shared by a few people.
+bool goodVersion(StreamItem s, Resolution max) {
+  if (isDebridKeyRejection(s)) return false;
+  final p = parseAddonStream(
+    name: s.name,
+    title: s.title,
+    description: s.description,
+    filename: s.filename,
+  );
+  final enough = max.lines < Resolution.p1080.lines
+      ? max.lines
+      : Resolution.p1080.lines;
+  return p.resolution.lines >= enough &&
+      p.resolution.lines <= max.lines &&
+      ((p.debridCached ?? false) ||
+          (s.url != null && s.infoHash == null) ||
+          (p.seeders ?? 0) >= 5);
 }
 
 Resolution _resolution(int lines) => switch (lines) {

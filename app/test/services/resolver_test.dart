@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +10,7 @@ import 'package:kinora/app/providers.dart';
 import 'package:kinora/core/settings.dart';
 import 'package:kinora/services/resolver.dart';
 import 'package:kinora/services/sources.dart';
+import 'package:release_parser/release_parser.dart';
 import 'package:stremio/stremio.dart';
 import 'package:swarm/swarm.dart';
 
@@ -125,5 +128,138 @@ void main() {
     addTearDown(c.dispose);
     final result = await c.read(resolveProvider(ep).future);
     expect(result.message, contains('Add a source'));
+  });
+
+  group('a slow source', () {
+    StreamItem stream(String title, {int seeds = 50}) => StreamItem(
+      name: 'Test',
+      title: '$title\n👤 $seeds 💾 1.2 GB',
+      infoHash: hash(title.hashCode & 0xffff),
+    );
+    AddonResult<StreamItem> from(List<StreamItem> items) =>
+        AddonResult(addon: addon, items: items, elapsed: Duration.zero);
+    final sharp = from([stream('Show.S01E02.1080p.WEB-DL.H.264-GRP')]);
+    final poor = from([stream('Show.S01E02.480p.HDTV.x264-OLD')]);
+    bool good(StreamItem s) => goodVersion(s, Resolution.p1080);
+
+    test('doesn’t hold up a good version, and comes in later', () {
+      fakeAsync((async) {
+        final results = StreamController<AddonResult<StreamItem>>();
+        List<AddonResult<StreamItem>>? early, late;
+        firstAnswers(
+          results.stream,
+          total: 3,
+          good: good,
+          onLate: (l) => late = l,
+        ).then((r) => early = [...r]);
+        results.add(sharp);
+        async.elapse(const Duration(seconds: 1));
+        results.add(poor);
+        expect(early, isNull);
+        async.elapse(lateSourceGrace);
+        expect(early, [sharp, poor]);
+        expect(late, isNull);
+        results.add(poor);
+        unawaited(results.close());
+        async.flushMicrotasks();
+        expect(late, [poor]);
+        expect(early, hasLength(2));
+      });
+    });
+
+    test('is waited for while nothing good is in', () {
+      fakeAsync((async) {
+        final results = StreamController<AddonResult<StreamItem>>();
+        List<AddonResult<StreamItem>>? early;
+        firstAnswers(
+          results.stream,
+          total: 2,
+          good: good,
+          onLate: (_) => fail('nothing is late'),
+        ).then((r) => early = r);
+        results.add(poor);
+        async.elapse(const Duration(seconds: 10));
+        expect(early, isNull);
+        results.add(sharp);
+        unawaited(results.close());
+        async.flushMicrotasks();
+        expect(early, [poor, sharp]);
+      });
+    });
+
+    test('good is sharp enough and really available', () {
+      bool ok(String title, Resolution max, {int seeds = 50}) =>
+          goodVersion(stream(title, seeds: seeds), max);
+      const hd = 'Show.S01E02.1080p.WEB-DL-GRP';
+      expect(ok(hd, Resolution.p1080), isTrue);
+      expect(ok(hd, Resolution.p2160), isTrue);
+      expect(ok(hd, Resolution.p1080, seeds: 1), isFalse);
+      // Above the viewer's limit: never played by itself.
+      expect(ok(hd, Resolution.p720), isFalse);
+      expect(ok('Show.S01E02.720p.WEB-DL-GRP', Resolution.p720), isTrue);
+      expect(ok('Show.S01E02.720p.WEB-DL-GRP', Resolution.p1080), isFalse);
+    });
+
+    test('its better version replaces the first pick, asked once', () async {
+      final slow = Completer<void>();
+      final asked = <String, int>{};
+      Addon source(String host) => Addon(
+        transportUrl: Uri.parse('https://$host/manifest.json'),
+        manifest: AddonManifest.fromJson({
+          'id': host,
+          'version': '1.0.0',
+          'name': host,
+          'resources': ['stream'],
+          'types': ['series'],
+          'idPrefixes': ['tt'],
+        }),
+      );
+      final c = ProviderContainer(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(const AppSettings()),
+          enabledAddonsProvider.overrideWith(
+            (ref) async => [source('fast.test'), source('slow.test')],
+          ),
+          httpClientProvider.overrideWithValue(
+            MockClient((req) async {
+              final host = req.url.host;
+              asked[host] = (asked[host] ?? 0) + 1;
+              if (host == 'slow.test') await slow.future;
+              return http.Response.bytes(
+                utf8.encode(
+                  jsonEncode({
+                    'streams': [
+                      host == 'slow.test'
+                          ? torrent(90, 'Show.S01E02.1080p.WEB-DL.H.264-SLOW')
+                          : torrent(2, 'Show.S01E02.1080p.WEB-DL.H.264-FAST'),
+                    ],
+                  }),
+                ),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            }),
+          ),
+          onCellularProvider.overrideWith((ref) => Stream.value(false)),
+          swarmLookupProvider.overrideWithValue((_, _) async => const {}),
+        ],
+      );
+      addTearDown(c.dispose);
+      final seen = <ResolveResult>[];
+      c.listen(resolveProvider(ep), (_, next) {
+        if (next case AsyncData(:final value, isLoading: false)) {
+          seen.add(value);
+        }
+      });
+      final first = await c.read(resolveProvider(ep).future);
+      expect(first.best!.releaseName, endsWith('FAST'));
+      expect(first.releases, hasLength(1));
+      slow.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(seen, hasLength(2));
+      expect(seen.last.releases, hasLength(2));
+      expect(seen.last.best!.releaseName, endsWith('SLOW'));
+      expect(asked, {'fast.test': 1, 'slow.test': 1});
+    });
   });
 }
