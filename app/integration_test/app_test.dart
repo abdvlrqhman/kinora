@@ -881,7 +881,8 @@ void main() {
       reason: 'the link plays',
       state: () =>
           '${PlayerController.debugLast?.phase} '
-          '${PlayerController.debugLast?.source?.uri}',
+          '${PlayerController.debugLast?.source?.uri} '
+          '${PlayerController.debugLast?.player.state.position}',
     );
     final dying = PlayerController.debugLast!;
     expect(dying.source!.kind, PlaybackKind.direct);

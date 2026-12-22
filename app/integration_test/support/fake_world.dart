@@ -237,7 +237,8 @@ final class FakeWorld {
   }
 
   /// The first 45 % of the video, then nothing more: the connection stays
-  /// open and silent, as when a link's server dies.
+  /// open and silent, as when a link's server dies. The index at the file's
+  /// end is still served: a player reads it as it starts, before the death.
   Future<void> _serveDying(HttpRequest req) async {
     final total = videoBytes.length;
     final alive = (total * 0.45).round();
@@ -256,6 +257,11 @@ final class FakeWorld {
       res.headers.set('content-range', 'bytes $from-${total - 1}/$total');
     }
     try {
+      if (from >= total - 1024) {
+        res.add(Uint8List.sublistView(videoBytes, from));
+        await res.close();
+        return;
+      }
       if (from < alive) {
         res.add(Uint8List.sublistView(videoBytes, from, alive));
       }
