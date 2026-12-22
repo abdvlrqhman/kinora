@@ -62,7 +62,8 @@ A release bumps two places, which a test keeps equal:
 - `version:` in [`app/pubspec.yaml`](app/pubspec.yaml);
 - `kinoraVersion` in [`app/lib/app/providers.dart`](app/lib/app/providers.dart).
 
-Tagging `vX.Y.Z` on `main` publishes it.
+Tagging `vX.Y.Z` on `main` publishes it, once the end-to-end tests pass on
+Android, iPhone and Windows. If one failed by chance, re-run the failed jobs.
 
 ### Things we don't take
 
