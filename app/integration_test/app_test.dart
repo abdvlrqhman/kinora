@@ -826,6 +826,67 @@ void main() {
     // ignore: avoid_print
     print('E2E ok: season pack episodes saved in Downloads, two at once');
 
+    // A link that dies part-way: another version is offered, and plays on
+    // from the same moment.
+    unawaited(
+      container
+          .read(routerProvider)
+          .push(
+            '/player',
+            extra: const PlayRequest(
+              type: 'series',
+              mediaId: FakeWorld.imdb,
+              videoId: '${FakeWorld.imdb}:1:${FakeWorld.dyingEpisode}',
+              title: FakeWorld.show,
+              season: 1,
+              episode: FakeWorld.dyingEpisode,
+              episodeTitle: 'Dying',
+            ),
+          ),
+    );
+    await pumpUntil(
+      tester,
+      () =>
+          PlayerController.debugLast != offline &&
+          PlayerController.debugLast!.player.state.position >
+              const Duration(seconds: 2),
+      reason: 'the link plays',
+      state: () =>
+          '${PlayerController.debugLast?.phase} '
+          '${PlayerController.debugLast?.source?.uri}',
+    );
+    final dying = PlayerController.debugLast!;
+    expect(dying.source!.kind, PlaybackKind.direct);
+    await pumpUntil(
+      tester,
+      () => find.text('Try another version').evaluate().isNotEmpty,
+      reason: 'the dead link is noticed',
+      state: () =>
+          'at ${dying.player.state.position} buffering '
+          '${dying.player.state.buffering} playing '
+          '${dying.player.state.playing} stalled ${dying.stalled}',
+    );
+    await shot(tester, 'player-stalled');
+    final diedAt = dying.player.state.position;
+    await tester.tap(find.text('Try another version'));
+    await pumpUntil(
+      tester,
+      () =>
+          dying.source?.kind == PlaybackKind.torrent &&
+          dying.phase == PlayerPhase.playing &&
+          dying.player.state.position > diedAt,
+      reason: 'another version plays on from the same moment',
+      state: () =>
+          '${dying.phase} ${dying.error} ${dying.source?.kind} '
+          '${dying.player.state.position} after $diedAt',
+    );
+    expect(dying.request.startAt, diedAt);
+    expect(dying.stalled, isFalse);
+    // ignore: avoid_print
+    print('E2E ok: a dead link gave way to another version at $diedAt');
+    container.read(routerProvider).pop();
+    await tester.pump(const Duration(seconds: 1));
+
     // A show in My list airing tomorrow: its notice waits on the phone,
     // and a tap opens the show.
     if (Platform.isAndroid || Platform.isIOS) {
@@ -876,5 +937,5 @@ void main() {
       // ignore: avoid_print
       print('E2E ok: the home screen widget shows Keep watching');
     }
-  }, timeout: const Timeout(Duration(minutes: 6)));
+  }, timeout: const Timeout(Duration(minutes: 8)));
 }

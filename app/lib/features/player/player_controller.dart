@@ -28,6 +28,7 @@ import '../../ui/widgets/media.dart' show runtimeMinutes;
 import '../../services/skip_times.dart';
 import '../../services/subtitle_option.dart';
 import '../../services/subtitles_service.dart';
+import 'stall_watch.dart';
 
 /// What the failure screen should offer.
 enum FailureAction {
@@ -316,6 +317,11 @@ class PlayerController extends ChangeNotifier {
 
   Timer? _saveTimer;
   Timer? _statusTimer;
+  Timer? _stallTimer;
+  final _stall = StallWatch();
+
+  /// The stream died mid-way: another version is offered.
+  bool stalled = false;
   bool _tracksApplied = false;
   bool _disposed = false;
   bool _prefetchedNext = false;
@@ -375,6 +381,9 @@ class PlayerController extends ChangeNotifier {
     _errorGrace?.cancel();
     _pending = null;
     _broken.clear();
+    _stallTimer?.cancel();
+    _stall.reset();
+    stalled = false;
     chapters = const [];
     skipTimes = noSkipTimes;
     _skipped.clear();
@@ -905,8 +914,9 @@ class PlayerController extends ChangeNotifier {
 
   /// Switches to another episode or version without leaving the player.
   Future<void> switchTo(PlayRequest next) async {
-    // Moving on during the credits counts as having watched it.
-    if (inCredits) {
+    // Moving on during the credits counts as having watched it (another
+    // version of the same video isn't moving on).
+    if (inCredits && next.videoId != _request.videoId) {
       await _saveProgress(
         at: player.state.duration,
         length: player.state.duration,
@@ -919,6 +929,42 @@ class PlayerController extends ChangeNotifier {
     await player.stop();
     await _load(next);
     _computeNeighbours();
+  }
+
+  /// The version playing died: the next best one, from the same moment.
+  Future<void> tryAnotherVersion() async {
+    final at = player.state.position;
+    final playback = _ref.read(playbackServiceProvider);
+    if (source?.release?.candidateId case final id?) {
+      playback.failedCandidates.add(id);
+    } else if (source?.kind == PlaybackKind.torrent) {
+      // An unfinished download's own torrent.
+      playback.failedDownloadTorrents.add(_request.videoId);
+    }
+    await switchTo(_request.copyWith(clearCandidate: true, startAt: at));
+  }
+
+  /// The viewer would rather wait: offered again if nothing comes.
+  void keepWaiting() {
+    _stall.reset();
+    stalled = false;
+    notifyListeners();
+  }
+
+  void _checkStall() {
+    if (!_started || phase != PlayerPhase.playing) return;
+    final dead = _stall.check(
+      DateTime.now(),
+      waiting:
+          player.state.playing &&
+          player.state.buffering &&
+          !_ref.read(castServiceProvider).isCasting,
+      lastBytes: source?.kind == PlaybackKind.torrent ? _progressAt : null,
+    );
+    if (dead == stalled) return;
+    stalled = dead;
+    if (dead) Log.w('player', 'the stream stopped arriving');
+    notifyListeners();
   }
 
   Future<void> playNext() async {
@@ -1023,6 +1069,15 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _onCompleted() async {
     await _saveProgress();
+    if (source?.kind != PlaybackKind.local &&
+        !_isLink(_request.videoId) &&
+        StallWatch.cutShort(player.state.position, player.state.duration)) {
+      Log.w('player', 'the stream ended early');
+      _stallTimer?.cancel();
+      stalled = true;
+      notifyListeners();
+      return;
+    }
     // Never move on to episodes nobody is looking at.
     if (nextEpisode != null &&
         _settings.autoplayNext &&
@@ -1751,6 +1806,14 @@ class PlayerController extends ChangeNotifier {
     _startFinishing = false;
     _playedOnce = false;
     final src = source;
+    _stallTimer?.cancel();
+    // (A pasted link has no other version to offer.)
+    if (src?.kind != PlaybackKind.local && !_isLink(_request.videoId)) {
+      _stallTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _checkStall(),
+      );
+    }
     if (src?.kind != PlaybackKind.torrent) {
       engineStats = null;
       return;
@@ -1851,6 +1914,7 @@ class PlayerController extends ChangeNotifier {
     final src = source;
     source = null;
     _statusTimer?.cancel();
+    _stallTimer?.cancel();
     if (src != null) await _dropSource(src, keepIfComplete: true);
   }
 
@@ -1940,6 +2004,7 @@ class PlayerController extends ChangeNotifier {
     _cancelPrepare?.complete();
     _saveTimer?.cancel();
     _statusTimer?.cancel();
+    _stallTimer?.cancel();
     for (final s in _subs) {
       unawaited(s.cancel());
     }

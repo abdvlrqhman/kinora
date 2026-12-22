@@ -43,6 +43,10 @@ final class FakeWorld {
   static const packEpisodes = [4, 5, 6];
   final Uint8List videoBytes;
 
+  /// Episode 7's best version is a link that dies part-way; its other one is
+  /// episode 3's torrent.
+  static const dyingEpisode = 7;
+
   static String fileFor(int episode) =>
       fileName.replaceFirst('E01', 'E0$episode');
 
@@ -115,6 +119,7 @@ final class FakeWorld {
   Future<void> _serve(HttpRequest req) async {
     final path = Uri.decodeComponent(req.uri.path);
     final base = 'http://127.0.0.1:${_addon.port}';
+    if (path == '/dying.mkv') return _serveDying(req);
     Object? json;
     String? text;
     if (path == '/manifest.json') {
@@ -154,6 +159,12 @@ final class FakeWorld {
                 'episode': e,
                 'title': 'Pack $e',
               },
+            {
+              'id': '$imdb:1:$dyingEpisode',
+              'season': 1,
+              'episode': dyingEpisode,
+              'title': 'Dying',
+            },
           ],
         },
       };
@@ -181,12 +192,19 @@ final class FakeWorld {
       final ep = int.parse(RegExp(r':1:(\d+)').firstMatch(path)!.group(1)!);
       json = {
         'streams': [
+          if (ep == dyingEpisode)
+            {
+              'name': 'E2E\n1080p',
+              'title': '${fileFor(ep)}\n💾 80 KB ⚙️ E2E',
+              'url': '$base/dying.mkv',
+              'behaviorHints': {'filename': fileFor(ep)},
+            },
           {
             'name': 'E2E\n1080p',
             'title': '${fileFor(ep)}\n👤 5 💾 80 KB ⚙️ E2E',
             'infoHash': packEpisodes.contains(ep)
                 ? packHash
-                : ep == 3
+                : ep == 3 || ep == dyingEpisode
                 ? infoHash3
                 : infoHash,
             'fileIdx': packEpisodes.contains(ep) ? ep - packEpisodes.first : 0,
@@ -216,6 +234,35 @@ final class FakeWorld {
       req.response.add(utf8.encode(json != null ? jsonEncode(json) : text!));
     }
     await req.response.close();
+  }
+
+  /// The first 45 % of the video, then nothing more: the connection stays
+  /// open and silent, as when a link's server dies.
+  Future<void> _serveDying(HttpRequest req) async {
+    final total = videoBytes.length;
+    final alive = (total * 0.45).round();
+    final range = RegExp(r'bytes=(\d+)-')
+        .firstMatch(req.headers.value('range') ?? '');
+    final from = int.parse(range?.group(1) ?? '0');
+    // (Left open on purpose; dispose() closes the server and it.)
+    // ignore: close_sinks
+    final res = req.response
+      ..bufferOutput = false
+      ..statusCode = range == null ? HttpStatus.ok : HttpStatus.partialContent
+      ..contentLength = total - from
+      ..headers.set('accept-ranges', 'bytes')
+      ..headers.set('content-type', 'video/x-matroska');
+    if (range != null) {
+      res.headers.set('content-range', 'bytes $from-${total - 1}/$total');
+    }
+    try {
+      if (from < alive) {
+        res.add(Uint8List.sublistView(videoBytes, from, alive));
+      }
+      await res.flush();
+    } on Object {
+      // The player hung up.
+    }
   }
 
   Future<void> dispose() async {

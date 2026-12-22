@@ -32,6 +32,7 @@ import 'player_controller.dart';
 import 'widgets/cast_panel.dart';
 import 'widgets/panels.dart';
 import 'widgets/scrubber.dart';
+import 'widgets/stalled_offer.dart';
 import 'widgets/subtitle_overlay.dart';
 
 enum _Panel { none, tracks, episodes, speed, versions, cast }
@@ -623,7 +624,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                   if (_levelShown case final l?)
                     _LevelIndicator(brightness: l.brightness, value: l.value),
-                  if (c.autoSkipped != null && _panel == _Panel.none)
+                  if (c.stalled && _panel == _Panel.none)
+                    Align(
+                      alignment: Alignment.bottomRight,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: playerEdges(context).right + KSpace.margin,
+                          bottom:
+                              MediaQuery.paddingOf(context).bottom +
+                              (_controls ? 120 : 40),
+                        ),
+                        child: _Swipeable(
+                          id: 'stalled',
+                          onHide: c.keepWaiting,
+                          child: StalledOffer(
+                            onTryAnother: () =>
+                                unawaited(c.tryAnotherVersion()),
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (c.autoSkipped != null && _panel == _Panel.none)
                     Align(
                       alignment: Alignment.bottomRight,
                       child: Padding(
@@ -669,6 +690,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       ),
                     ),
                   if (c.inCredits &&
+                      !c.stalled &&
                       !c.upNextDismissed &&
                       _panel == _Panel.none)
                     // Under the controls it would cover Play and +10; the
