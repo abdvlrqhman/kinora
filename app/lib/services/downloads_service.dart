@@ -20,6 +20,7 @@ import '../features/downloads/storage.dart' show freeBytes;
 import 'background.dart';
 import 'downloads.dart';
 import 'engine_service.dart';
+import 'notices.dart';
 import 'play_request.dart';
 import 'playback.dart';
 import 'resolver.dart';
@@ -935,6 +936,7 @@ final class DownloadsService implements DownloadActions {
     Log.i('downloads', 'completed ${_label(r)}');
     if (_settings.notifyDownloads) {
       unawaited(BackgroundKeeper.instance.ready(_label(r)));
+      unawaited(_ref.read(noticesProvider).ready(_label(r)));
     }
     unawaited(_startNext());
     if (r.infoHash != null) _finishClaim(r.infoHash!, _owner(r.id));

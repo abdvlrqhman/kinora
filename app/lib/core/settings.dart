@@ -112,6 +112,7 @@ final class AppSettings {
     this.homePinned = const [],
     this.wifiOnlyDownloads = true,
     this.autoDownloadNext = false,
+    this.autoDownloadAired = false,
     this.downloadsAtOnce = 0,
     this.keepCompletedStreams = true,
     this.deleteWatchedDownloads = false,
@@ -156,6 +157,7 @@ final class AppSettings {
     homePinned: _strings(j['homePinned']),
     wifiOnlyDownloads: j['wifiOnlyDownloads'] as bool? ?? true,
     autoDownloadNext: j['autoDownloadNext'] as bool? ?? false,
+    autoDownloadAired: j['autoDownloadAired'] as bool? ?? false,
     downloadsAtOnce: (j['downloadsAtOnce'] as num? ?? 0).toInt(),
     keepCompletedStreams: j['keepCompletedStreams'] as bool? ?? true,
     deleteWatchedDownloads: j['deleteWatchedDownloads'] as bool? ?? false,
@@ -244,6 +246,9 @@ final class AppSettings {
   final bool wifiOnlyDownloads;
   final bool autoDownloadNext;
 
+  /// New episodes of followed shows download by themselves once they air.
+  final bool autoDownloadAired;
+
   /// How many downloads run at the same time; the others wait for their
   /// turn. 0: all at once.
   final int downloadsAtOnce;
@@ -307,6 +312,7 @@ final class AppSettings {
     'homePinned': homePinned,
     'wifiOnlyDownloads': wifiOnlyDownloads,
     'autoDownloadNext': autoDownloadNext,
+    'autoDownloadAired': autoDownloadAired,
     'downloadsAtOnce': downloadsAtOnce,
     'keepCompletedStreams': keepCompletedStreams,
     'deleteWatchedDownloads': deleteWatchedDownloads,
@@ -349,6 +355,7 @@ final class AppSettings {
     List<String>? homePinned,
     bool? wifiOnlyDownloads,
     bool? autoDownloadNext,
+    bool? autoDownloadAired,
     int? downloadsAtOnce,
     bool? keepCompletedStreams,
     bool? deleteWatchedDownloads,
@@ -388,6 +395,7 @@ final class AppSettings {
     homePinned: homePinned ?? this.homePinned,
     wifiOnlyDownloads: wifiOnlyDownloads ?? this.wifiOnlyDownloads,
     autoDownloadNext: autoDownloadNext ?? this.autoDownloadNext,
+    autoDownloadAired: autoDownloadAired ?? this.autoDownloadAired,
     downloadsAtOnce: downloadsAtOnce ?? this.downloadsAtOnce,
     keepCompletedStreams: keepCompletedStreams ?? this.keepCompletedStreams,
     deleteWatchedDownloads:

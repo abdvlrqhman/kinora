@@ -146,6 +146,29 @@ final class Notices {
 
   static const _askedKey = 'notices.asked';
 
+  /// A download finished (Android; iPhone's comes from BackgroundKeeper).
+  Future<void> ready(String what) async {
+    if (!_started || !Platform.isAndroid) return;
+    try {
+      await _plugin.show(
+        id: noticeId('ready:$what'),
+        title: what,
+        body: 'Downloaded. Ready to watch, even offline.',
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'ready',
+            'Downloads ready',
+            channelDescription: 'Says when a download finished.',
+            playSound: false,
+          ),
+        ),
+        payload: '/downloads',
+      );
+    } on Object catch (e) {
+      Log.w('notices', 'ready: $e');
+    }
+  }
+
   void dispose() {
     _soon?.cancel();
     for (final s in _subs) {

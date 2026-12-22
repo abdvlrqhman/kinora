@@ -39,7 +39,8 @@ everywhere.
   tracks by language and channels, and groups subtitles by language. You get
   timing, style, speed, next episode and an episode list. Intros, recaps
   and credits are skipped on their own (anime, shows and movies), with
-  Undo, or with a Skip button you can swipe away. Swipe for brightness and
+  Undo, or with a Skip button you can swipe away. If a stream dies, another
+  version carries on from the same second. A sleep timer pauses it for you. Swipe for brightness and
   volume, pinch to zoom, and use picture-in-picture on Android. Your audio
   and subtitle choice is remembered for each show.
 - **Subtitles from many sites.** OpenSubtitles works without a key; SubDL,
@@ -50,6 +51,7 @@ everywhere.
 - **Downloads that keep going.** Torrents keep downloading with the screen
   off, and debrid links go through the system downloader. Episodes you
   stream to the end are kept as downloads, with their best subtitles.
+  New episodes of shows you keep up with can download by themselves.
 - **Cast to your TV.** DLNA, tuned for Samsung, with subtitles. Kinora warns
   you before casting a version the TV can't play, and rides out Wi-Fi
   hiccups.

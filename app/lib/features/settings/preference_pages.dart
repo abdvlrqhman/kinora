@@ -214,6 +214,15 @@ class DownloadSettingsPage extends ConsumerWidget {
           onChanged: (v) => _save(ref, (s) => s.copyWith(autoDownloadNext: v)),
         ),
         SwitchRow(
+          label: 'Download new episodes',
+          detail:
+              'Of the shows you keep up with, once they air and a good '
+              'version is out. Up to 3 unwatched per show. Kinora looks '
+              'while it’s running.',
+          value: s.autoDownloadAired,
+          onChanged: (v) => _save(ref, (s) => s.copyWith(autoDownloadAired: v)),
+        ),
+        SwitchRow(
           label: 'Delete watched downloads',
           detail: 'Frees space once you’ve watched a download to the end.',
           value: s.deleteWatchedDownloads,

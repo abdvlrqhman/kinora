@@ -172,8 +172,15 @@ Built and verified in CI on every push:
 
 Reviews applied: code review (25 findings), QA journeys (30), UX (30).
 
-Decided against:
-- Trakt sync: needs an account, and Kinora has none by design (everything local).
+Changed since the plan:
+- Trakt sync was first decided against (it needs an account). It shipped as an
+  option: Kinora itself still has no accounts, and everything works signed out.
+- Built since: ratings, For you, notifications for followed shows, a calendar,
+  Trakt lists and history, an Android widget, Windows, skipping intros by
+  itself, subtitles lined up by themselves.
+- For 0.5: another version when a stream dies, a full backup, a sleep timer,
+  downloads of new episodes (looked for while Kinora runs: there is no
+  background worker), releases held until the end-to-end tests pass.
 
 Not built yet (not requested; candidates for later):
 - Profiles / kids mode: sources carry no reliable maturity ratings to filter by.

@@ -15,4 +15,11 @@ void main() {
     expect(off.enabledSubtitleProviders, ['subdl']);
     expect(const AppSettings().enabledSubtitleProviders, [freeOpenSubtitlesId]);
   });
+
+  test('downloading new episodes is off at first, and is remembered', () {
+    expect(AppSettings.fromJson(const {}).autoDownloadAired, isFalse);
+    final on = const AppSettings().copyWith(autoDownloadAired: true);
+    expect(AppSettings.fromJson(on.toJson()).autoDownloadAired, isTrue);
+    expect(on.copyWith(dataSaver: true).autoDownloadAired, isTrue);
+  });
 }

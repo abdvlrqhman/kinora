@@ -19,6 +19,7 @@ import 'services/downloads.dart';
 import 'services/downloads_service.dart';
 import 'services/trakt.dart';
 import 'services/engine_service.dart';
+import 'services/new_episodes.dart';
 import 'services/subtitles_service.dart';
 
 Future<void> main() async {
@@ -68,6 +69,7 @@ Future<void> main() async {
   // Restores unfinished downloads and follows background transfers.
   unawaited(container.read(downloadsServiceProvider).start());
   unawaited(trakt.start());
+  container.read(newEpisodesProvider).start();
   runApp(
     UncontrolledProviderScope(container: container, child: const KinoraApp()),
   );
