@@ -180,7 +180,8 @@ Changed since the plan:
   itself, subtitles lined up by themselves.
 - For 0.5: another version when a stream dies, a full backup, a sleep timer,
   downloads of new episodes (looked for while Kinora runs: there is no
-  background worker), releases held until the end-to-end tests pass.
+  background worker), releases held until the end-to-end tests pass,
+  Android TV (the Android APK, by remote; not yet tried on a real TV).
 
 Not built yet (not requested; candidates for later):
 - Profiles / kids mode: sources carry no reliable maturity ratings to filter by.

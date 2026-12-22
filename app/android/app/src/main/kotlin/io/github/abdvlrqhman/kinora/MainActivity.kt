@@ -1,6 +1,7 @@
 package io.github.abdvlrqhman.kinora
 
 import android.app.PictureInPictureParams
+import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -39,6 +40,11 @@ class MainActivity : FlutterActivity() {
                         multicastLock = null
                         result.success(true)
                     }
+                    "isTelevision" -> result.success(
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+                            (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager)
+                                .currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+                    )
                     // Real liquid glass needs Impeller on Vulkan; Flutter falls
                     // back to OpenGL ES without Vulkan 1.1 (and on emulators),
                     // where the glass renderer can stall frames.

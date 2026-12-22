@@ -10,6 +10,7 @@ import 'package:dlna/dlna.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -383,6 +384,21 @@ void main() {
         matchesGoldenFile('screens/desktop_title.png'),
       );
     });
+  });
+
+  // Android TV: 1080p is 960 × 540, with the remote's ring on a card.
+  testScreen('tv home', (tester) async {
+    isTv = true;
+    addTearDown(() => isTv = false);
+    await pumpHome(tester, desktop: true, window: const Size(960, 540));
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settleImages(tester);
+    }
+    await expectLater(
+      find.byType(KinoraApp),
+      matchesGoldenFile('screens/tv_home.png'),
+    );
   });
 
   // Scrolled: rows passing under the tab bar dim behind its scrim.

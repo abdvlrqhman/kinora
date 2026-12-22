@@ -171,7 +171,7 @@ abstract final class PosterSize {
   static const double height = width * 1.5;
 
   static double widthOf(BuildContext context) {
-    if (!isDesktop) return width;
+    if (!isDesktop && !isTv) return width;
     final w = MediaQuery.sizeOf(context).width;
     return w < 800
         ? 140
@@ -425,8 +425,7 @@ class _ExpandableTextState extends State<ExpandableText> {
       button: true,
       expanded: _open,
       onTapHint: _open ? 'Show less' : 'Show more',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: TapTarget(
         onTap: () => setState(() => _open = !_open),
         child: AnimatedSize(
           duration: reduce ? Duration.zero : KMotion.base,

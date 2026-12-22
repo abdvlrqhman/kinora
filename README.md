@@ -75,6 +75,9 @@ everywhere.
 - **Backup.** Your sources, keys, My list, ratings, settings and what you
   watched, moved to another device (or kept safe) as a code locked
   with a passphrase you choose. Kinora keeps no copy anywhere.
+- **On Android TV (new, tell us how it goes).** The same Android app, laid out
+  for a TV and driven by the remote: arrows and OK everywhere, and while
+  watching, Left and Right skip and OK pauses.
 - **On your computer too.** A Windows app in its own window, with a sidebar,
   keyboard shortcuts (Space, the arrows, F for full screen, Ctrl+K to
   search) and the mouse's back button.

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/desktop.dart';
 import '../../services/cast_service.dart';
 import '../../ui/glass.dart';
@@ -89,8 +90,7 @@ class CastButton extends StatelessWidget {
         button: true,
         label: 'Cast to ${tv.friendlyName} is on. Change TV',
         excludeSemantics: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        child: TapTarget(
           onTap: () {
             HapticFeedback.selectionClick();
             open();

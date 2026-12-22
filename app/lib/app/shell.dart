@@ -321,8 +321,20 @@ class _WideNavState extends ConsumerState<WideNav> {
     _router.routeInformationProvider.removeListener(_changed);
     _router.routerDelegate.removeListener(_stackChanged);
     windowFullScreen.removeListener(_changed);
+    _side.dispose();
+    _bar.dispose();
+    _page.dispose();
     super.dispose();
   }
+
+  // A TV's three areas, each its own focus scope: it remembers where the
+  // remote was, and [_TvArrows] moves between them.
+  final _side = FocusScopeNode(debugLabel: 'sidebar');
+  final _bar = FocusScopeNode(debugLabel: 'top bar');
+  final _page = FocusScopeNode(debugLabel: 'page');
+
+  Widget _area(FocusScopeNode node, Widget child) =>
+      isTv ? FocusScope(node: node, child: child) : child;
 
   void _changed() {
     if (mounted) setState(() {});
@@ -375,14 +387,14 @@ class _WideNavState extends ConsumerState<WideNav> {
         : bare
         ? kTitleBarHeight
         : mq.padding.top;
-    return Row(
+    final frame = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
           width: on ? WideNav.width : 0,
           child: on
               ? _DimWithPopups(
-                  child: _Sidebar(tab: _tab, onTab: _go),
+                  child: _area(_side, _Sidebar(tab: _tab, onTab: _go)),
                 )
               : null,
         ),
@@ -402,7 +414,10 @@ class _WideNavState extends ConsumerState<WideNav> {
                   // would otherwise hide the sidebar from screen readers.
                   child: RailScope(
                     on: on,
-                    child: Semantics(container: true, child: widget.child),
+                    child: Semantics(
+                      container: true,
+                      child: _area(_page, widget.child),
+                    ),
                   ),
                 ),
               ),
@@ -413,7 +428,10 @@ class _WideNavState extends ConsumerState<WideNav> {
                   top: 0,
                   height: WideNav.barHeight,
                   child: _DimWithPopups(
-                    child: _WindowBar(router: _router, path: path, tab: _tab),
+                    child: _area(
+                      _bar,
+                      _WindowBar(router: _router, path: path, tab: _tab),
+                    ),
                   ),
                 ),
               if (bare)
@@ -429,6 +447,55 @@ class _WideNavState extends ConsumerState<WideNav> {
         ),
       ],
     );
+    if (!isTv) return frame;
+    return Actions(
+      actions: {
+        DirectionalFocusIntent: _TvArrows(
+          side: on ? _side : null,
+          bar: on ? _bar : null,
+          page: _page,
+        ),
+      },
+      child: frame,
+    );
+  }
+}
+
+/// A remote's arrows: they move within an area (the sidebar, the top bar,
+/// the page) and, at its edge, on to the one beside it.
+class _TvArrows extends Action<DirectionalFocusIntent> {
+  _TvArrows({required this.side, required this.bar, required this.page});
+
+  /// Null while they're hidden (the player, onboarding).
+  final FocusScopeNode? side;
+  final FocusScopeNode? bar;
+  final FocusScopeNode page;
+
+  @override
+  void invoke(DirectionalFocusIntent intent) {
+    final now = primaryFocus;
+    if (now == null) return _enter(page);
+    if (now.focusInDirection(intent.direction)) return;
+    // (A sheet or dialog is over the page: the arrows stay in it.)
+    if (rootNavigatorKey.currentState?.canPop() ?? false) {
+      final route = now.context == null ? null : ModalRoute.of(now.context!);
+      if (route is PopupRoute) return;
+    }
+    final next = switch (intent.direction) {
+      TraversalDirection.left => side,
+      TraversalDirection.up => side?.hasFocus ?? false ? null : bar,
+      TraversalDirection.right => side?.hasFocus ?? false ? page : null,
+      TraversalDirection.down => bar?.hasFocus ?? false ? page : null,
+    };
+    if (next != null && !next.hasFocus) _enter(next);
+  }
+
+  /// Back to where the remote was in [area], or its first control.
+  static void _enter(FocusScopeNode area) {
+    area.requestFocus();
+    scheduleMicrotask(() {
+      if (primaryFocus case final FocusScopeNode empty) empty.nextFocus();
+    });
   }
 }
 
@@ -928,18 +995,20 @@ class _WindowBar extends StatelessWidget {
                     },
                   ),
                 const SizedBox(width: 8),
-                CastTargetBuilder(
-                  builder: (context, tv) => _BarIcon(
-                    icon: tv == null
-                        ? Icons.cast_rounded
-                        : Icons.cast_connected_rounded,
-                    label: tv == null
-                        ? 'Cast to a TV'
-                        : 'Cast to ${tv.friendlyName} is on. Change TV',
-                    lit: tv != null,
-                    onTap: () => unawaited(showCastPicker(context)),
+                // (A TV has no other TV to play on.)
+                if (!isTv)
+                  CastTargetBuilder(
+                    builder: (context, tv) => _BarIcon(
+                      icon: tv == null
+                          ? Icons.cast_rounded
+                          : Icons.cast_connected_rounded,
+                      label: tv == null
+                          ? 'Cast to a TV'
+                          : 'Cast to ${tv.friendlyName} is on. Change TV',
+                      lit: tv != null,
+                      onTap: () => unawaited(showCastPicker(context)),
+                    ),
                   ),
-                ),
                 const SizedBox(width: 12),
                 if (isDesktop)
                   const WindowButtons(height: WideNav.barHeight)

@@ -1,5 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../app/desktop.dart';
 import '../tint.dart';
 
 /// A control as a mouse and keyboard expect it (a computer): the hand
@@ -12,11 +14,13 @@ class PointerFocus extends StatefulWidget {
     required this.onActivate,
     required this.builder,
     this.shape = const StadiumBorder(),
+    this.focusNode,
   });
 
   /// Null: disabled (no cursor, not focusable).
   final VoidCallback? onActivate;
   final ShapeBorder shape;
+  final FocusNode? focusNode;
   final Widget Function(BuildContext context, bool hovered) builder;
 
   @override
@@ -32,6 +36,7 @@ class _PointerFocusState extends State<PointerFocus> {
     final enabled = widget.onActivate != null;
     return FocusableActionDetector(
       enabled: enabled,
+      focusNode: widget.focusNode,
       mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
       onShowHoverHighlight: (v) => setState(() => _hovered = v),
       onShowFocusHighlight: (v) => setState(() => _focused = v),
@@ -49,6 +54,53 @@ class _PointerFocusState extends State<PointerFocus> {
             : null,
         child: widget.builder(context, _hovered && enabled),
       ),
+    );
+  }
+}
+
+/// A plain tappable area that keys and a remote reach too.
+class TapTarget extends StatelessWidget {
+  const TapTarget({super.key, required this.onTap, required this.child});
+
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PointerFocus(
+    onActivate: onTap,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(10)),
+    ),
+    builder: (_, _) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: child,
+    ),
+  );
+}
+
+/// Around a text field: on a TV, Up and Down leave it (a field keeps the
+/// arrows for its cursor, which traps a remote).
+class TvField extends StatelessWidget {
+  const TvField({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isTv) return child;
+    void leave(TraversalDirection to) => Actions.maybeInvoke(
+      context,
+      DirectionalFocusIntent(to, ignoreTextFields: false),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            leave(TraversalDirection.up),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            leave(TraversalDirection.down),
+      },
+      child: child,
     );
   }
 }

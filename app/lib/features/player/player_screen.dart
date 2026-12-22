@@ -13,6 +13,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/desktop.dart';
 import '../../core/log.dart';
 import '../../core/format.dart';
@@ -185,6 +186,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _flashTimer?.cancel();
     _seekReset?.cancel();
     _keyFocus.dispose();
+    _playFocus.dispose();
+    _panelFocus.dispose();
     _cast.removeListener(_onChange);
     unawaited(_pipSub?.cancel());
     unawaited(Pip.instance.setAllowed(allowed: false));
@@ -221,6 +224,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           !_scrubbing &&
           _panel == _Panel.none) {
         setState(() => _controls = false);
+        if (isTv) _keyFocus.requestFocus();
       }
     });
   }
@@ -247,6 +251,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _panel = p;
       _controls = false;
     });
+    if (isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _panelFocus
+          ..requestFocus()
+          ..nextFocus();
+      });
+    }
   }
 
   void _closePanel() {
@@ -427,9 +439,83 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// sheet drops focus to the route, above it, so the keys went dead.
   final _keyFocus = FocusNode(debugLabel: 'player keys');
 
+  // -------------------------------------------------------------------- TV --
+
+  final _playFocus = FocusNode(debugLabel: 'play');
+  final _panelFocus = FocusScopeNode(debugLabel: 'panel');
+
+  /// Nothing over the video: the remote drives playback, not buttons.
+  bool get _tvWatching =>
+      isTv &&
+      !_controls &&
+      _panel == _Panel.none &&
+      c.phase == PlayerPhase.playing &&
+      !_cast.isCasting;
+
+  void _tvShow() {
+    setState(() => _controls = true);
+    _scheduleHide();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _controls) _playFocus.requestFocus();
+    });
+  }
+
+  /// OK while watching: what's offered over the video, else pause.
+  void _tvOk() {
+    if (c.stalled) {
+      unawaited(c.tryAnotherVersion());
+    } else if (c.autoSkipped != null) {
+      unawaited(c.undoSkip());
+    } else if (c.skippable != null) {
+      unawaited(c.skip());
+    } else if (c.inCredits && !c.upNextDismissed) {
+      unawaited(c.playNext());
+    } else {
+      unawaited(c.player.playOrPause());
+      _tvShow();
+    }
+  }
+
+  Map<ShortcutActivator, VoidCallback> get _remote => {
+    const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () =>
+        unawaited(c.player.playOrPause()),
+    const SingleActivator(LogicalKeyboardKey.mediaPlay): () =>
+        unawaited(c.player.play()),
+    const SingleActivator(LogicalKeyboardKey.mediaPause): () =>
+        unawaited(c.player.pause()),
+    const SingleActivator(LogicalKeyboardKey.mediaRewind): () => _seekBy(-10),
+    const SingleActivator(LogicalKeyboardKey.mediaFastForward): () =>
+        _seekBy(10),
+    const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () =>
+        unawaited(c.playNext()),
+    if (_tvWatching) ...{
+      const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seekBy(-10),
+      const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seekBy(10),
+      const SingleActivator(LogicalKeyboardKey.arrowUp): _tvShow,
+      const SingleActivator(LogicalKeyboardKey.arrowDown): _tvShow,
+      const SingleActivator(LogicalKeyboardKey.select): _tvOk,
+      const SingleActivator(LogicalKeyboardKey.enter): _tvOk,
+    },
+  };
+
+  /// Back on a TV closes what's over the video first, then the player.
+  bool get _tvBackCloses =>
+      isTv &&
+      (_panel != _Panel.none || (_controls && c.phase == PlayerPhase.playing));
+
+  void _tvBack() {
+    if (_panel != _Panel.none) {
+      _closePanel();
+    } else {
+      setState(() => _controls = false);
+      _keyFocus.requestFocus();
+    }
+  }
+
   /// Takes the keys back unless a panel or a control inside has them.
   void _takeKeys() {
-    if (isDesktop && _panel == _Panel.none && !_keyFocus.hasFocus) {
+    if (isTv && _controls) return _tvShow();
+    if ((isDesktop || isTv) && _panel == _Panel.none && !_keyFocus.hasFocus) {
       _keyFocus.requestFocus();
     }
   }
@@ -485,6 +571,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     const SingleActivator(LogicalKeyboardKey.keyM): _toggleMute,
     const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullScreen,
   };
+
+  Widget _panelScope(Widget panel) =>
+      isTv ? FocusScope(node: _panelFocus, child: panel) : panel;
 
   /// Height of the scrubber and bottom row, so subtitles sit above them.
   double _controlsHeight(BuildContext context) {
@@ -594,39 +683,45 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     duration: motion,
                     child: IgnorePointer(
                       ignoring: !_controls,
-                      child: _locked
-                          ? _LockedControls(
-                              onUnlock: () => setState(() => _locked = false),
-                            )
-                          : _Controls(
-                              controller: c,
-                              // Seek/zoom feedback and buffering share the
-                              // top bar's chip slot here: never over a row.
-                              flash: _flash,
-                              onSeekBy: _seekBy,
-                              fill: _fill,
-                              onBack: () => Navigator.of(context).maybePop(),
-                              onPanel: _open,
-                              onLock: () => setState(() {
-                                _locked = true;
-                                _controls = false;
-                              }),
-                              onFullScreen: isDesktop
-                                  ? _toggleFullScreen
-                                  : null,
-                              // (A phone has its own volume buttons.)
-                              onVolume: isDesktop ? _setVolume : null,
-                              onMute: _toggleMute,
-                              onFill: () => setState(() {
-                                _fill = !_fill;
-                                _zoom = 1;
-                              }),
-                              onScrubbing: (s) {
-                                _scrubbing = s;
-                                if (!s) _scheduleHide();
-                              },
-                              onInteract: _scheduleHide,
-                            ),
+                      child: ExcludeFocus(
+                        excluding: isTv && !_controls,
+                        child: _locked
+                            ? _LockedControls(
+                                onUnlock: () => setState(() => _locked = false),
+                              )
+                            : _Controls(
+                                controller: c,
+                                // Seek/zoom feedback and buffering share the
+                                // top bar's chip slot here: never over a row.
+                                flash: _flash,
+                                onSeekBy: _seekBy,
+                                fill: _fill,
+                                // (Not maybePop: on a TV that is the Back
+                                // key, which hides the controls first.)
+                                onBack: () => Navigator.of(context).pop(),
+                                onPanel: _open,
+                                onLock: () => setState(() {
+                                  _locked = true;
+                                  _controls = false;
+                                }),
+                                onFullScreen: isDesktop
+                                    ? _toggleFullScreen
+                                    : null,
+                                // (A phone has its own volume buttons.)
+                                onVolume: isDesktop ? _setVolume : null,
+                                onMute: _toggleMute,
+                                onFill: () => setState(() {
+                                  _fill = !_fill;
+                                  _zoom = 1;
+                                }),
+                                onScrubbing: (s) {
+                                  _scrubbing = s;
+                                  if (!s) _scheduleHide();
+                                },
+                                onInteract: _scheduleHide,
+                                playFocus: _playFocus,
+                              ),
+                      ),
                     ),
                   ),
                   if (_levelShown case final l?)
@@ -726,7 +821,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   curve: KMotion.curve,
                   child: Align(
                     alignment: Alignment.centerRight,
-                    child: switch (_panel) {
+                    child: _panelScope(switch (_panel) {
                       _Panel.tracks => TracksPanel(
                         controller: c,
                         onClose: _closePanel,
@@ -755,7 +850,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         onClose: _closePanel,
                       ),
                       _Panel.none => const SizedBox.shrink(),
-                    },
+                    }),
                   ),
                 ),
               ],
@@ -764,6 +859,36 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         },
       ),
     );
+    if (isTv) {
+      return PopScope(
+        canPop: !_tvBackCloses,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _tvBack();
+        },
+        child: CallbackShortcuts(
+          bindings: _remote,
+          child: Focus(
+            focusNode: _keyFocus,
+            autofocus: true,
+            // Any key keeps the controls up a little longer.
+            onKeyEvent: (node, event) {
+              if (!_controls) return KeyEventResult.ignored;
+              _scheduleHide();
+              // Up from the start, before the remote was on any of them.
+              if (event is KeyDownEvent &&
+                  node.hasPrimaryFocus &&
+                  c.phase == PlayerPhase.playing &&
+                  _panel == _Panel.none &&
+                  event.logicalKey != LogicalKeyboardKey.goBack) {
+                _tvShow();
+              }
+              return KeyEventResult.ignored;
+            },
+            child: page,
+          ),
+        ),
+      );
+    }
     if (!isDesktop) return page;
     // The pointer shows the controls (and hides with them); keys work
     // without a click first.
@@ -862,9 +987,11 @@ class _Controls extends StatelessWidget {
     required this.onFill,
     required this.onScrubbing,
     required this.onInteract,
+    this.playFocus,
   });
 
   final PlayerController controller;
+  final FocusNode? playFocus;
 
   /// Seek, zoom or level feedback, shown in the top bar's chip slot.
   final String? flash;
@@ -975,13 +1102,15 @@ class _Controls extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(width: KSpace.x2),
-                    GlassIconButton(
-                      icon: Icons.cast_rounded,
-                      label: 'Cast to a TV',
-                      onPressed: () => onPanel(_Panel.cast),
-                      size: 44,
-                    ),
-                    const SizedBox(width: KSpace.x2),
+                    if (!isTv) ...[
+                      GlassIconButton(
+                        icon: Icons.cast_rounded,
+                        label: 'Cast to a TV',
+                        onPressed: () => onPanel(_Panel.cast),
+                        size: 44,
+                      ),
+                      const SizedBox(width: KSpace.x2),
+                    ],
                     if (onFullScreen case final full?)
                       ValueListenableBuilder(
                         valueListenable: windowFullScreen,
@@ -996,7 +1125,7 @@ class _Controls extends StatelessWidget {
                           size: 44,
                         ),
                       )
-                    else
+                    else if (!isTv)
                       GlassIconButton(
                         icon: Icons.lock_outline_rounded,
                         label: 'Lock controls',
@@ -1030,6 +1159,7 @@ class _Controls extends StatelessWidget {
                               ? Icons.pause_rounded
                               : Icons.play_arrow_rounded,
                           label: playing ? 'Pause' : 'Play',
+                          focusNode: playFocus,
                           onPressed: () {
                             onInteract();
                             c.player.playOrPause();
@@ -1857,8 +1987,7 @@ class _CountdownButton extends StatelessWidget {
           ? 'Play the next episode now'
           : 'Play the next episode now. It starts in $seconds seconds',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: TapTarget(
         onTap: () {
           HapticFeedback.selectionClick();
           onPressed();

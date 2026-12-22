@@ -70,6 +70,11 @@ alike.
   downloading, your Trakt account, Settings) and a 52 px frosted window bar
   (back, where you are, search with Ctrl+K, Cast, the window's buttons).
   Pages start 24 px under the bar.
+- **Android TV (960 × 540):** the computer's layout without its window. Only a
+  remote: arrows move the lime ring within the sidebar, the top bar or the
+  page, and at an edge on to the one beside it. A new control must take focus
+  (`TapTarget`, `PointerFocus` or `InkWell`, never a bare `GestureDetector`);
+  a text field goes in a `TvField`. No casting, no Lock.
 - **Edges and gaps:** a 20 px page edge everywhere; 16 px between cards on a
   computer, 12 on a phone; 32 / 24 px between sections.
 - **Radii:** 6 badges, 10 buttons and fields, 12 artwork, 14 panels, 20

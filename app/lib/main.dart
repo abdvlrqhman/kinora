@@ -28,6 +28,7 @@ Future<void> main() async {
   if (isDesktop) {
     await initDesktopWindow();
   } else {
+    await detectTv();
     unawaited(keepPhoneUpright());
   }
   final paths = await AppPaths.resolve();

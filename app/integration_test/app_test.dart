@@ -956,5 +956,63 @@ void main() {
       // ignore: avoid_print
       print('E2E ok: the home screen widget shows Keep watching');
     }
+
+    // The player by an Android TV's remote. (Turned on only once the player
+    // covers the phone's own pages, which aren't laid out for a TV.)
+    if (Platform.isAndroid) {
+      final before = PlayerController.debugLast;
+      unawaited(container.read(routerProvider).push('/player', extra: third));
+      await pumpUntil(
+        tester,
+        () =>
+            PlayerController.debugLast != before &&
+            PlayerController.debugLast!.player.state.position >
+                const Duration(milliseconds: 500),
+        reason: 'the player opens for the remote',
+      );
+      final tvPlayer = PlayerController.debugLast!..upNextDismissed = true;
+      isTv = true;
+      tvPlayer.keepWaiting(); // (redraws the player as a TV's)
+      await tester.pump(const Duration(milliseconds: 300));
+      Future<void> key(LogicalKeyboardKey k) async {
+        await tester.sendKeyEvent(k);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> playing(bool on, String why) => pumpUntil(
+        tester,
+        () => tvPlayer.player.state.playing == on,
+        timeout: const Duration(seconds: 5),
+        reason: why,
+        state: () => 'focus: $primaryFocus',
+      );
+      await key(LogicalKeyboardKey.arrowDown);
+      await key(LogicalKeyboardKey.select);
+      await playing(false, 'remote: Down finds Pause, OK presses it');
+      await tvPlayer.player.seek(const Duration(seconds: 1));
+      await key(LogicalKeyboardKey.select);
+      await playing(true, 'remote: OK plays again');
+      // Back hides the controls and stays; OK then pauses the video itself.
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(PlayerScreen), findsOneWidget);
+      final from = tvPlayer.player.state.position;
+      await key(LogicalKeyboardKey.arrowRight);
+      await pumpUntil(
+        tester,
+        () =>
+            tvPlayer.player.state.position > from + const Duration(seconds: 5),
+        timeout: const Duration(seconds: 5),
+        reason: 'remote: Right skips ahead while watching',
+        state: () => '$from → ${tvPlayer.player.state.position}',
+      );
+      isTv = false;
+      tvPlayer.keepWaiting();
+      await tester.pump(const Duration(milliseconds: 300));
+      container.read(routerProvider).pop();
+      await tester.pump(const Duration(seconds: 2));
+      // ignore: avoid_print
+      print('E2E ok: the player by a TV remote');
+    }
   }, timeout: const Timeout(Duration(minutes: 8)));
 }

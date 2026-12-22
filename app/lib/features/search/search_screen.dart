@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:stremio/stremio.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/router.dart';
 import '../../app/shell.dart';
 import '../../services/play_request.dart';
@@ -190,21 +191,23 @@ class _SearchField extends StatelessWidget {
           const Icon(Icons.search_rounded, color: KColors.muted, size: 20),
           const SizedBox(width: KSpace.x2),
           Expanded(
-            child: TextField(
-              key: const ValueKey('search-field'),
-              controller: controller,
-              focusNode: focus,
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
-              style: KType.body,
-              cursorColor: KinoraTint.of(context),
-              keyboardAppearance: Brightness.dark,
-              textInputAction: TextInputAction.search,
-              autocorrect: false,
-              inputFormatters: [LengthLimitingTextInputFormatter(2048)],
-              decoration: InputDecoration.collapsed(
-                hintText: 'Search movies, shows or paste a link…',
-                hintStyle: KType.body.copyWith(color: KColors.muted),
+            child: TvField(
+              child: TextField(
+                key: const ValueKey('search-field'),
+                controller: controller,
+                focusNode: focus,
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+                style: KType.body,
+                cursorColor: KinoraTint.of(context),
+                keyboardAppearance: Brightness.dark,
+                textInputAction: TextInputAction.search,
+                autocorrect: false,
+                inputFormatters: [LengthLimitingTextInputFormatter(2048)],
+                decoration: InputDecoration.collapsed(
+                  hintText: 'Search movies, shows or paste a link…',
+                  hintStyle: KType.body.copyWith(color: KColors.muted),
+                ),
               ),
             ),
           ),
@@ -216,8 +219,7 @@ class _SearchField extends StatelessWidget {
                     button: true,
                     label: 'Clear search',
                     excludeSemantics: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                    child: TapTarget(
                       onTap: onClear,
                       child: const SizedBox.square(
                         dimension: 48,
@@ -679,8 +681,7 @@ class _RecentCapsule extends StatelessWidget {
           button: true,
           label: 'Search for $query',
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: TapTarget(
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsetsDirectional.only(start: KSpace.x4),
@@ -704,8 +705,7 @@ class _RecentCapsule extends StatelessWidget {
           button: true,
           label: 'Remove $query from recent searches',
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: TapTarget(
             onTap: onRemove,
             child: const SizedBox(
               width: 44,

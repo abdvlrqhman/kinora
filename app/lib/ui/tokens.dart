@@ -121,7 +121,7 @@ abstract final class KType {
     color: color,
   );
 
-  static bool get _big => isDesktop;
+  static bool get _big => isDesktop || isTv;
 
   /// A title over artwork (billboard, title pages).
   static TextStyle get hero => _big

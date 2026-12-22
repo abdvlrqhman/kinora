@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:subtitles/subtitles.dart' show Language;
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/providers.dart';
 import '../../core/lang.dart';
 import '../../core/settings.dart';
@@ -215,8 +216,7 @@ class _IconAction extends StatelessWidget {
     button: true,
     label: label,
     excludeSemantics: true,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    child: TapTarget(
       onTap: onTap,
       child: SizedBox.square(
         dimension: 48,

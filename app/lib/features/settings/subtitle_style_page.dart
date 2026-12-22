@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:subtitles/subtitles.dart' show Language;
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/providers.dart';
 import '../../core/settings.dart';
 import '../../ui/tokens.dart';
@@ -259,8 +260,7 @@ class _Swatches extends StatelessWidget {
             inMutuallyExclusiveGroup: true,
             label: name,
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: TapTarget(
               onTap: () => onChanged(argb),
               child: SizedBox.square(
                 dimension: 48,

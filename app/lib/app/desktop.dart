@@ -21,6 +21,22 @@ bool get isDesktop => desktopOverride ?? Platform.isWindows;
 @visibleForTesting
 bool? desktopOverride;
 
+/// Kinora runs on an Android TV: the wide layout, driven by a remote. Set
+/// once before the app starts ([detectTv]).
+bool isTv = false;
+
+Future<void> detectTv() async {
+  if (!Platform.isAndroid) return;
+  try {
+    isTv =
+        await const MethodChannel('kinora/net')
+            .invokeMethod<bool>('isTelevision') ??
+        false;
+  } on Object catch (e) {
+    Log.w('app', 'television: $e');
+  }
+}
+
 /// Height of Kinora's title bar.
 const double kTitleBarHeight = 40;
 
@@ -36,7 +52,8 @@ Future<void> keepPhoneUpright() async {
       Log.i('app', 'rotation: screen size not known yet');
       return;
     }
-    final phone = !isDesktop && shortest < 600;
+    // (A TV is 540 high: upright would turn it on its side.)
+    final phone = !isDesktop && !isTv && shortest < 600;
     Log.i('app', 'rotation: ${phone ? 'phone, upright' : 'free'}');
     await SystemChrome.setPreferredOrientations(
       phone ? const [DeviceOrientation.portraitUp] : const [],
@@ -371,10 +388,22 @@ class _Glyph extends CustomPainter {
 }
 
 /// What Kinora calls the device it runs on, inside sentences.
-String get thisDevice => isDesktop ? 'this computer' : 'this phone';
+String get thisDevice => isDesktop
+    ? 'this computer'
+    : isTv
+    ? 'this TV'
+    : 'this phone';
 
 /// The same, starting a label.
-String get thisDeviceTitle => isDesktop ? 'This computer' : 'This phone';
+String get thisDeviceTitle => isDesktop
+    ? 'This computer'
+    : isTv
+    ? 'This TV'
+    : 'This phone';
 
 /// "your phone" / "your computer".
-String get yourDevice => isDesktop ? 'your computer' : 'your phone';
+String get yourDevice => isDesktop
+    ? 'your computer'
+    : isTv
+    ? 'your TV'
+    : 'your phone';

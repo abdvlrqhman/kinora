@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/desktop.dart';
 import '../../app/providers.dart';
 import '../../services/cast_service.dart';
@@ -253,8 +254,7 @@ class _TopBar extends StatelessWidget {
                   button: true,
                   label: 'Skip setup',
                   excludeSemantics: true,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: TapTarget(
                     onTap: onSkip,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 48),

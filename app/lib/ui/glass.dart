@@ -221,12 +221,14 @@ class GlassIconButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.size = 48,
+    this.focusNode,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final double size;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -242,6 +244,7 @@ class GlassIconButton extends StatelessWidget {
       excludeSemantics: true,
       child: PointerFocus(
         onActivate: press,
+        focusNode: focusNode,
         shape: const CircleBorder(),
         builder: (context, hovered) => GestureDetector(
           behavior: HitTestBehavior.opaque,

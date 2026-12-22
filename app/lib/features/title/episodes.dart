@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:stremio/stremio.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/router.dart';
 import '../../core/db/database.dart';
 import '../../core/format.dart';
@@ -309,8 +310,7 @@ class _EpisodeDownload extends ConsumerWidget {
       button: true,
       label: '${look.label} $number',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: TapTarget(
         onTap: () => onDownloadTap(context, ref, row, request),
         child: SizedBox.square(
           dimension: 48,

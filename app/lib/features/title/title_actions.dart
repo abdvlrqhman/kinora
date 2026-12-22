@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:stremio/stremio.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/router.dart';
 import '../../core/db/database.dart';
 import '../../core/format.dart';
@@ -407,8 +408,7 @@ class ReleaseLine extends ConsumerWidget {
             button: true,
             label: 'Add a source',
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: TapTarget(
               onTap: () => context.go('/settings/sources'),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),

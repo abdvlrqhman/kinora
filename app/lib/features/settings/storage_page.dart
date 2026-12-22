@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/desktop.dart';
 import '../../app/providers.dart';
 import '../../core/format.dart';
@@ -293,8 +294,7 @@ class _StorageRow extends StatelessWidget {
             enabled: onClear != null,
             label: '$action $name',
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: TapTarget(
               onTap: onClear,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48, minWidth: 48),

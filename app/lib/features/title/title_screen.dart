@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:go_router/go_router.dart';
 import 'package:stremio/stremio.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/shell.dart';
 import '../../app/desktop.dart';
 import '../../app/router.dart';
@@ -470,8 +471,7 @@ class _SeasonMenu extends StatelessWidget {
       button: true,
       label: 'Download $name',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: TapTarget(
         onTap: () => showGlassSheet<void>(
           context,
           builder: (sheet) => SingleChildScrollView(

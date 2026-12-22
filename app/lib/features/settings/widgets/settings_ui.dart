@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../ui/widgets/pointer.dart';
 import '../../../app/shell.dart';
 import '../../../ui/glass.dart';
 import '../../../ui/layout.dart';
@@ -448,8 +449,7 @@ class _Segment extends StatelessWidget {
     inMutuallyExclusiveGroup: true,
     label: label,
     excludeSemantics: true,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    child: TapTarget(
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
@@ -542,26 +542,28 @@ class GlassField extends StatelessWidget {
                   Expanded(
                     child: Semantics(
                       label: label,
-                      child: TextField(
-                        key: fieldKey,
-                        controller: controller,
-                        obscureText: obscure,
-                        onSubmitted: onSubmitted,
-                        onChanged: onChanged,
-                        keyboardType: keyboardType,
-                        inputFormatters: [
-                          if (maxLength != null)
-                            LengthLimitingTextInputFormatter(maxLength),
-                          ...?inputFormatters,
-                        ],
-                        style: KType.body,
-                        cursorColor: KinoraTint.of(context),
-                        keyboardAppearance: Brightness.dark,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        decoration: InputDecoration.collapsed(
-                          hintText: hint,
-                          hintStyle: KType.body.copyWith(color: KColors.reel),
+                      child: TvField(
+                        child: TextField(
+                          key: fieldKey,
+                          controller: controller,
+                          obscureText: obscure,
+                          onSubmitted: onSubmitted,
+                          onChanged: onChanged,
+                          keyboardType: keyboardType,
+                          inputFormatters: [
+                            if (maxLength != null)
+                              LengthLimitingTextInputFormatter(maxLength),
+                            ...?inputFormatters,
+                          ],
+                          style: KType.body,
+                          cursorColor: KinoraTint.of(context),
+                          keyboardAppearance: Brightness.dark,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: InputDecoration.collapsed(
+                            hintText: hint,
+                            hintStyle: KType.body.copyWith(color: KColors.reel),
+                          ),
                         ),
                       ),
                     ),
@@ -572,8 +574,7 @@ class GlassField extends StatelessWidget {
                       button: true,
                       label: 'Paste',
                       excludeSemantics: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
+                      child: TapTarget(
                         onTap: _paste,
                         child: const SizedBox.square(
                           dimension: 52,

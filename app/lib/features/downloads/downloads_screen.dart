@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../app/desktop.dart';
 import '../../app/router.dart';
 import '../../app/shell.dart';
@@ -651,8 +652,7 @@ class _Trailing extends StatelessWidget {
       button: true,
       label: '$label, ${_spoken(row)}',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: TapTarget(
         onTap: onTap,
         child: SizedBox.square(
           dimension: 48,
@@ -965,8 +965,7 @@ class _SeasonHeader extends StatelessWidget {
             button: true,
             label: 'Delete $name of $title',
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: TapTarget(
               onTap: onDelete,
               child: const SizedBox.square(
                 dimension: 48,

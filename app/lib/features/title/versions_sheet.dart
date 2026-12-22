@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ui/widgets/pointer.dart';
 import '../../core/format.dart';
 import '../../services/resolver.dart';
 import '../../ui/glass.dart';
@@ -246,8 +247,7 @@ class _Filters extends StatelessWidget {
               selected: on,
               label: '$label, $count versions',
               excludeSemantics: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              child: TapTarget(
                 onTap: () => onSelect(value),
                 // A 36-pt capsule inside the 48-pt touch target.
                 child: ConstrainedBox(
@@ -438,8 +438,7 @@ class ReleaseTile extends StatelessWidget {
             button: true,
             label: 'Download this version, $quality',
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: TapTarget(
               onTap: onDownload,
               child: const SizedBox.square(
                 dimension: 48,

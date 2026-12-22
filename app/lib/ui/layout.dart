@@ -19,7 +19,7 @@ abstract final class KLayout {
   /// A computer's layout: beside the sidebar, or a window this wide on a
   /// computer or a tablet (a phone held sideways keeps its own layout).
   static bool isWide(BuildContext context) {
-    if (RailScope.of(context)) return true;
+    if (isTv || RailScope.of(context)) return true;
     final size = MediaQuery.sizeOf(context);
     return size.width >= wide && (isDesktop || size.shortestSide >= 600);
   }
