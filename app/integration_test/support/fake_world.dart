@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -236,11 +237,15 @@ final class FakeWorld {
     await req.response.close();
   }
 
-  /// The first 45 % of the video, then nothing more: the connection stays
-  /// open and silent, as when a link's server dies. The index at the file's
-  /// end is still served: a player reads it as it starts, before the death.
+  /// The first 45 % of the video over a few seconds, then nothing more: the
+  /// connection stays open and silent, as when a link's server dies.
+  ///
+  /// Paced, because Android seeks as it starts, which waits for the read in
+  /// progress: a real link still sends then, but this clip would already be
+  /// at its dead part. And without its index, which sits beyond it.
   Future<void> _serveDying(HttpRequest req) async {
-    final total = videoBytes.length;
+    final video = _withoutIndex(videoBytes);
+    final total = video.length;
     final alive = (total * 0.45).round();
     final range = RegExp(r'bytes=(\d+)-')
         .firstMatch(req.headers.value('range') ?? '');
@@ -257,18 +262,42 @@ final class FakeWorld {
       res.headers.set('content-range', 'bytes $from-${total - 1}/$total');
     }
     try {
-      if (from >= total - 1024) {
-        res.add(Uint8List.sublistView(videoBytes, from));
-        await res.close();
-        return;
-      }
-      if (from < alive) {
-        res.add(Uint8List.sublistView(videoBytes, from, alive));
+      for (var at = from; at < alive; at += 2048) {
+        res.add(Uint8List.sublistView(video, at, min(at + 2048, alive)));
+        await res.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
       }
       await res.flush();
     } on Object {
       // The player hung up.
     }
+  }
+
+  /// A copy whose SeekHead (which says where the index is) is a Void element
+  /// of the same size, so every other offset holds.
+  static Uint8List _withoutIndex(Uint8List mkv) {
+    final out = Uint8List.fromList(mkv);
+    const id = [0x11, 0x4d, 0x9b, 0x74];
+    var i = 0;
+    while (!Iterable<int>.generate(4).every((k) => out[i + k] == id[k])) {
+      i++;
+    }
+    var width = 1;
+    while (out[i + 4] & (0x80 >> (width - 1)) == 0) {
+      width++;
+    }
+    var size = out[i + 4] & ((0x80 >> (width - 1)) - 1);
+    for (var k = 1; k < width; k++) {
+      size = size << 8 | out[i + 4 + k];
+    }
+    // Void: its id, an 8-byte length (0x01 and 56 bits), then the rest.
+    final rest = 4 + width + size - 9;
+    out[i] = 0xec;
+    out[i + 1] = 0x01;
+    for (var k = 0; k < 7; k++) {
+      out[i + 2 + k] = rest >> (8 * (6 - k)) & 0xff;
+    }
+    return out;
   }
 
   Future<void> dispose() async {
