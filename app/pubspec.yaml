@@ -1,7 +1,7 @@
 name: kinora
 description: "Kinora: stream or download from torrents and debrid with one player."
 publish_to: 'none'
-version: 0.5.0+33
+version: 0.5.1+34
 
 environment:
   sdk: ^3.13.0
