@@ -6,8 +6,9 @@
 //   torrent and a per-piece "have" bitfield, wakes stream readers.
 // - accept thread + one thread per HTTP connection (bounded): a connection
 //   keeps a small window of piece deadlines on the first piece missing past
-//   the read position (time-critical picker), waits for each piece, then
-//   reads it straight from disk.
+//   the read position, has the blocks the player waits for fetched first
+//   (steer_blocks, on libtorrent's thread), and reads them from disk as they
+//   land, before their piece is whole.
 #include "kinora_engine.h"
 
 #if defined(_WIN32)
@@ -71,6 +72,13 @@
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/version.hpp>
 #include <libtorrent/write_resume_data.hpp>
+// Block steering (see steer_blocks) works on the network thread's own objects.
+#include <libtorrent/aux_/peer_connection.hpp>
+#include <libtorrent/aux_/piece_picker.hpp>
+#include <libtorrent/aux_/session_interface.hpp>
+#include <libtorrent/aux_/torrent.hpp>
+
+#include <boost/asio/post.hpp>
 
 #if defined(_WIN32)
 // Sockets are kept as int: Windows socket handles fit in 32 bits, and
@@ -289,6 +297,8 @@ constexpr std::int64_t kUrgent = 4ll << 20;
 constexpr std::int64_t kNext = 8ll << 20;
 constexpr lt::download_priority_t kSoon{6};
 constexpr lt::download_priority_t kLater{5};
+// The blocks a waiting player gets first, from the byte it waits for on.
+constexpr std::int64_t kSteer = 2ll << 20;
 
 // ---------------------------------------------------------------- helpers --
 
@@ -1127,7 +1137,7 @@ void move_window(kn_session* s, const Route& r, Window& w, int piece) {
     for (int p = band_first; p <= band_last; ++p) {
       if (missing(p)) h.piece_priority(lt::piece_index_t{p}, p <= soon ? kSoon : kLater);
     }
-    if (gap) {
+    if (gap && first <= reach) {
       h.unset_flags(lt::torrent_flags::sequential_download);
     } else {
       h.set_flags(lt::torrent_flags::sequential_download);
@@ -1143,28 +1153,168 @@ void move_window(kn_session* s, const Route& r, Window& w, int piece) {
   w.issued = now;
 }
 
-// Blocks until `piece` is on disk. False when the client left, the route
-// closed, the torrent vanished or nothing arrived for a long time.
-bool wait_piece(kn_session* s, Route& r, Window& w, int piece, int fd) {
+// What a reader needs next, block by block (16 KiB), shared between its
+// connection's thread and libtorrent's.
+struct Steer {
+  std::mutex mu;
+  std::condition_variable cv;
+  bool asked = false;       // a pass is on its way
+  std::int64_t from = -1;   // where the last pass started (torrent offset)
+  std::int64_t ready = -1;  // the first byte after it that isn't on disk
+};
+
+// On libtorrent's thread: gets the missing blocks of [from, to) from the peers
+// that will have them soonest, and returns the first byte from `from` on that
+// isn't on disk yet.
+//
+// libtorrent hands out whole pieces: with 16 MiB pieces the block the player
+// waits for can sit in a slow peer's queue while the other thousand arrive.
+// A block somebody slow holds is asked of a fast peer as well.
+std::int64_t steer_now(lt::aux::torrent& t, std::int64_t from, std::int64_t to) {
+  using peer = lt::aux::peer_connection;
+  if (!t.valid_metadata() || !t.are_files_checked() || t.is_seed() || t.upload_mode() ||
+      t.is_paused()) {
+    return from;
+  }
+  t.need_picker();
+  auto& picker = t.picker();
+  const std::int64_t plen = t.torrent_file().piece_length();
+  const std::int64_t bs = t.block_size();
+  auto block_at = [&](std::int64_t at) {
+    return lt::piece_block{lt::piece_index_t{static_cast<int>(at / plen)},
+                           static_cast<int>(at % plen / bs)};
+  };
+  auto next_block = [&](std::int64_t at) { return at / plen * plen + (at % plen / bs + 1) * bs; };
+
+  std::int64_t ready = from;
+  while (ready < to && picker.is_finished(block_at(ready))) {
+    ready = std::min(next_block(ready), (ready / plen + 1) * plen);
+  }
+  if (ready >= to) return ready;
+
+  struct Source {
+    peer* c;
+    double rate;           // bytes/s
+    std::int64_t waiting;  // bytes it sends before a block asked now
+    double eta(std::int64_t bytes) const { return static_cast<double>(waiting + bytes) / rate; }
+  };
+  std::vector<Source> sources;
+  std::map<std::pair<int, int>, double> held;  // block -> seconds until it's here
+  const lt::piece_block lo = block_at(ready), hi = block_at(to - 1);
+  for (peer* c : t) {
+    if (c->is_disconnecting()) continue;
+    // (A peer that hasn't sent yet: a cautious guess, so it gets one to show.)
+    const double rate = std::max<double>(c->statistics().download_payload_rate(), 4096);
+    std::int64_t before = 0;
+    for (const auto* q : {&c->download_queue(), &c->request_queue()}) {
+      for (const auto& b : *q) {
+        before += bs;
+        if (b.timed_out || b.not_wanted || b.block < lo || hi < b.block) continue;
+        auto key = std::make_pair(static_cast<int>(b.block.piece_index), b.block.block_index);
+        const double eta = static_cast<double>(before) / rate;
+        auto it = held.find(key);
+        if (it == held.end() || eta < it->second) held[key] = eta;
+      }
+    }
+    if (c->can_request_time_critical()) {
+      sources.push_back({c, rate, static_cast<std::int64_t>(c->download_queue().size()) * bs});
+    }
+  }
+  std::set<peer*> asked;
+  for (std::int64_t at = ready; at < to && !sources.empty(); at = next_block(at)) {
+    const lt::piece_block b = block_at(at);
+    if (picker.is_downloaded(b)) continue;
+    Source* best = nullptr;
+    for (Source& c : sources) {
+      if (!c.c->has_piece(b.piece_index) || (best != nullptr && best->eta(bs) <= c.eta(bs))) continue;
+      auto has = [&](const std::vector<lt::aux::pending_block>& q) {
+        return std::any_of(q.begin(), q.end(), [&](const auto& x) { return x.block == b; });
+      };
+      if (!has(c.c->download_queue()) && !has(c.c->request_queue())) best = &c;
+    }
+    if (best == nullptr) continue;
+    const double eta = best->eta(bs);
+    lt::aux::request_flags_t flags = peer::time_critical;
+    if (picker.num_peers(b) > 0) {
+      auto it = held.find({static_cast<int>(b.piece_index), b.block_index});
+      const double theirs = it == held.end() ? 60 : it->second;
+      if (picker.num_peers(b) >= 3 || theirs < eta * 1.5 + 1) continue;
+      flags |= peer::busy;
+    } else if (eta > 4) {
+      break;  // everyone fast is busy with what comes before
+    }
+    if (!best->c->add_request(b, flags)) continue;
+    best->waiting += bs;
+    asked.insert(best->c);
+  }
+  for (peer* c : asked) c->send_block_requests();
+  return ready;
+}
+
+// Asks for a pass over [from, to) (steer_now); at most one at a time.
+void steer_blocks(const lt::torrent_handle& h, const std::shared_ptr<Steer>& st,
+                  std::int64_t from, std::int64_t to) {
+  std::shared_ptr<lt::aux::torrent> t = h.native_handle();
+  if (!t) return;
+  {
+    std::lock_guard<std::mutex> lk(st->mu);
+    if (st->asked) return;
+    st->asked = true;
+  }
+  // (Weak: the torrent isn't kept alive past its session by a late pass.)
+  std::weak_ptr<lt::aux::torrent> weak = t;
+  boost::asio::post(t->session().get_context(), [weak, st, from, to] {
+    std::int64_t ready = from;
+    try {
+      if (auto t = weak.lock()) ready = steer_now(*t, from, to);
+    } catch (...) {
+      // Its peers or the torrent went meanwhile: the next pass sees.
+    }
+    std::lock_guard<std::mutex> lk(st->mu);
+    st->asked = false;
+    st->from = from;
+    st->ready = ready;
+    st->cv.notify_all();
+  });
+}
+
+// Waits until the byte at torrent offset `at` is on disk. Returns the end of
+// what is there from it on: the piece's end, or less while the piece is still
+// coming in (its hash is checked when it's whole; a bad one is fetched again,
+// so what's kept is always right). -1 when the client left, the route closed,
+// the torrent vanished or nothing arrived for a long time.
+std::int64_t wait_bytes(kn_session* s, Route& r, Window& w, const std::shared_ptr<Steer>& st,
+                        std::int64_t at, int plen, int fd) {
+  const int piece = static_cast<int>(at / plen);
+  const std::int64_t piece_end = static_cast<std::int64_t>(piece + 1) * plen;
+  const std::int64_t file_end = r.file_offset + r.size;
   auto give_up = steady::now() + 180s;
   auto next_check = steady::now() + 250ms;
   for (;;) {
+    lt::torrent_handle h;
     {
-      std::unique_lock<std::mutex> lk(s->mu);
+      std::lock_guard<std::mutex> lk(s->mu);
       auto it = s->torrents.find(r.ih);
-      if (it == s->torrents.end()) return false;
+      if (it == s->torrents.end()) return -1;
       const std::vector<std::uint8_t>& have = it->second.have;
       if (piece >= 0 && piece < static_cast<int>(have.size()) &&
           have[static_cast<std::size_t>(piece)]) {
-        return true;
+        return piece_end;
       }
-      if (s->stopping.load() || r.closed.load()) return false;
-      s->piece_cv.wait_for(lk, 250ms);
+      h = it->second.handle;
     }
+    if (s->stopping.load() || r.closed.load()) return -1;
+    steer_blocks(h, st, at, std::min(file_end, at + kSteer));
+    {
+      std::unique_lock<std::mutex> lk(st->mu);
+      if (st->ready <= at || st->from > at) st->cv.wait_for(lk, 100ms);
+      if (st->from <= at && st->ready > at) return std::min(st->ready, piece_end);
+    }
+    std::this_thread::sleep_for(20ms);
     auto now = steady::now();
     if (now < next_check) continue;
     next_check = now + 250ms;
-    if (!client_alive(fd) || now > give_up) return false;
+    if (!client_alive(fd) || now > give_up) return -1;
     move_window(s, r, w, piece);  // re-asserts deadlines every 2 s
   }
 }
@@ -1254,6 +1404,7 @@ void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Rou
 
   r->connections.fetch_add(1);
   Window w;
+  auto steer = std::make_shared<Steer>();
   int file_fd = -1;
   struct Cleanup {
     kn_session* s;
@@ -1273,7 +1424,8 @@ void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Rou
     int piece = static_cast<int>((r->file_offset + pos) / plen);
     r->position.store(pos);
     move_window(s, *r, w, piece);
-    if (!wait_piece(s, *r, w, piece, fd)) break;
+    const std::int64_t ready = wait_bytes(s, *r, w, steer, r->file_offset + pos, plen, fd);
+    if (ready < 0) break;
     if (file_fd < 0) {
       std::string path;
       {
@@ -1289,8 +1441,7 @@ void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Rou
         break;
       }
     }
-    std::int64_t piece_end = static_cast<std::int64_t>(piece + 1) * plen - r->file_offset;
-    std::int64_t chunk_end = std::min(end + 1, piece_end);
+    std::int64_t chunk_end = std::min(end + 1, ready - r->file_offset);
     while (pos < chunk_end) {
       std::size_t want = static_cast<std::size_t>(
           std::min<std::int64_t>(static_cast<std::int64_t>(buf.size()), chunk_end - pos));
@@ -1299,11 +1450,7 @@ void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Rou
       if (n == 0 && stale_piece(s, *r, piece)) {
         // The file ends before a piece it was said to hold: re-checking;
         // wait for the piece to come in again.
-        if (!wait_piece(s, *r, w, piece, fd)) {
-          ok = false;
-          break;
-        }
-        continue;
+        break;
       }
       if (n <= 0) {
         ok = false;

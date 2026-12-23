@@ -395,8 +395,8 @@ void main() {
   test(
     'a stream that starts mid-file buffers ahead of it, not from the start',
     () async {
-      // Resuming at 16 MiB of 64 MiB: after the deadline window (24 MiB)
-      // the next stretch comes before the part already watched.
+      // Resuming at 16 MiB of 64 MiB: all that's ahead comes before the
+      // part already watched, the nearest first.
       const mib = 1 << 20;
       final rnd = Random(7);
       // Never zero: a byte on disk that isn't zero has arrived.
@@ -467,9 +467,10 @@ void main() {
       });
       await first.future.timeout(const Duration(seconds: 60));
 
-      // Until 46 MiB of the file is in: the window and part of what's next.
+      // With 36 MiB of the 48 ahead in, there is plenty left to fetch there:
+      // nothing before is wanted yet, and what plays next came first.
       await _until(
-        () => (leecher.fileProgress(ih)?.first ?? 0) >= 46 * mib,
+        () => (leecher.fileProgress(ih)?.first ?? 0) >= 36 * mib,
         timeout: const Duration(seconds: 90),
       );
       final file = await File('$dl/$bigName').open();
@@ -479,8 +480,8 @@ void main() {
         return bytes.where((b) => b != 0).length / (to - from);
       }
 
-      final ahead = await arrived(44 * mib, 46 * mib);
-      final watched = await arrived(4 * mib, 6 * mib);
+      final ahead = await arrived(16 * mib, 34 * mib);
+      final watched = await arrived(2 * mib, 14 * mib);
       await file.close();
       await reading.cancel();
       expect(ahead, greaterThan(0.9), reason: 'what comes next is in');
@@ -559,6 +560,74 @@ void main() {
       expect(clock.elapsed, lessThan(const Duration(seconds: 40)));
       // What came is what plays next, not pieces from all over.
       expect(whole - got, lessThanOrEqualTo(8 * mib));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,
+  );
+
+  test(
+    'plays from a big piece before it’s whole, from its start or middle',
+    () async {
+      // 8 MiB pieces at 700 KB/s: a whole one takes 11 s and more.
+      const mib = 1 << 20;
+      final rnd = Random(13);
+      final big = Uint8List.fromList(
+        List.generate(24 * mib, (_) => rnd.nextInt(256)),
+      );
+      const bigName = 'Kinora.Batch.2026.1080p.BluRay.mkv';
+      final seed = await Directory('${root.path}/seed-batch').create();
+      await File('${seed.path}/$bigName').writeAsBytes(big);
+      final t = TestTorrent.single(bigName, big, pieceLength: 8 * mib);
+      KinoraEngine session(int uploadKB) {
+        final e = KinoraEngine.start(
+          EngineConfig(
+            testMode: true,
+            utp: false,
+            uploadRateLimit: uploadKB * 1024,
+          ),
+        );
+        addTearDown(e.dispose);
+        return e;
+      }
+
+      final seeder = session(700)
+        ..add(
+          AddTorrent.torrentFile(t.bytes, savePath: seed.path, seedMode: true),
+        );
+      await _until(() => seeder.listenPort > 0);
+      final dl = '${root.path}/dl-batch';
+      final leecher = session(0);
+      final ih = leecher.add(
+        AddTorrent.torrentFile(
+          t.bytes,
+          savePath: dl,
+          peers: ['127.0.0.1:${seeder.listenPort}'],
+        ),
+      );
+      final stream = leecher.openStream(ih, 0, bitrate: 300 << 10);
+
+      // From the start, then as after a skip: from the middle of the third
+      // piece, off any block's edge.
+      for (final from in [0, 19 * mib + 12345]) {
+        final (status, _, body) = await _get(
+          stream.uri(),
+          range: 'bytes=$from-${from + mib - 1}',
+        );
+        expect(status, 206);
+        expect(
+          leecher.streamStats(stream.token)!.haveBytes,
+          0,
+          reason: 'no piece is whole yet',
+        );
+        expect(body, Uint8List.sublistView(big, from, from + mib));
+      }
+
+      // What's kept in the end is right, whatever order it came in.
+      await _until(
+        () => (leecher.fileProgress(ih)?.first ?? 0) == big.length,
+        timeout: const Duration(seconds: 90),
+      );
+      expect(await File('$dl/$bigName').readAsBytes(), big);
     },
     timeout: const Timeout(Duration(minutes: 3)),
     skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,

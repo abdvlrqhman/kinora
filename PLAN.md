@@ -178,6 +178,12 @@ Changed since the plan:
 - Built since: ratings, For you, notifications for followed shows, a calendar,
   Trakt lists and history, an Android widget, Windows, skipping intros by
   itself, subtitles lined up by themselves.
+- 0.5.1, streams start in seconds: only the next ~4 MB are urgent (libtorrent
+  takes equally urgent pieces in no order), and the 16 KB blocks the player
+  waits for go to the fastest peers and play before their piece is whole. The
+  piece is still checked when complete, so what's kept is right. This uses
+  libtorrent's internal headers (`aux_/`): check `steer_now` in
+  `kinora_engine.cpp` when libtorrent is updated.
 - For 0.5: another version when a stream dies, a full backup, a sleep timer,
   downloads of new episodes (looked for while Kinora runs: there is no
   background worker), releases held until the end-to-end tests pass,
