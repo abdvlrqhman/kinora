@@ -490,6 +490,80 @@ void main() {
     skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,
   );
 
+  test(
+    'slow peers don’t hold up what the player waits for',
+    () async {
+      // One good peer and eight that trickle, as in a real swarm, with the
+      // 2 MiB pieces of a big file. Before, the slow ones kept the last
+      // blocks of the first piece, for up to a minute, while the good one
+      // filled pieces all over the file.
+      const mib = 1 << 20;
+      final rnd = Random(11);
+      final big = Uint8List.fromList(
+        List.generate(48 * mib, (_) => rnd.nextInt(256)),
+      );
+      const bigName = 'Kinora.Swarm.2026.1080p.WEB-DL.mkv';
+      final seed = await Directory('${root.path}/seed-swarm').create();
+      await File('${seed.path}/$bigName').writeAsBytes(big);
+      final t = TestTorrent.single(bigName, big, pieceLength: 2 * mib);
+      KinoraEngine session(int uploadKB) {
+        // (TCP only: uTP yields to TCP on loopback, and the speeds with it.)
+        final e = KinoraEngine.start(
+          EngineConfig(
+            testMode: true,
+            utp: false,
+            uploadRateLimit: uploadKB * 1024,
+          ),
+        );
+        addTearDown(e.dispose);
+        return e;
+      }
+
+      final seeders = [
+        for (final kb in [700, 3, 3, 3, 4, 4, 5, 5, 6]) session(kb),
+      ];
+      for (final e in seeders) {
+        e.add(
+          AddTorrent.torrentFile(t.bytes, savePath: seed.path, seedMode: true),
+        );
+      }
+      await _until(() => seeders.every((e) => e.listenPort > 0));
+      final leecher = session(0);
+      final ih = leecher.add(
+        AddTorrent.torrentFile(
+          t.bytes,
+          savePath: '${root.path}/dl-swarm',
+          peers: [for (final e in seeders) '127.0.0.1:${e.listenPort}'],
+        ),
+      );
+      final stream = leecher.openStream(ih, 0, bitrate: 300 << 10);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final clock = Stopwatch()..start();
+      final res = await (await client.getUrl(stream.uri())).close();
+      var got = 0;
+      Duration? first;
+      final reading = res.listen((b) {
+        got += b.length;
+        if (got >= 2 * mib) first ??= clock.elapsed;
+      });
+      addTearDown(reading.cancel);
+      await _until(() => got >= 8 * mib, timeout: const Duration(seconds: 60));
+      final whole = leecher.streamStats(stream.token)!.haveBytes;
+      // ignore: avoid_print
+      print(
+        'first piece after $first, 8 MiB in order after ${clock.elapsed}, '
+        '${whole ~/ mib} MiB of whole pieces',
+      );
+      // (Under 20 s in every run here; up to 60 s and more before.)
+      expect(clock.elapsed, lessThan(const Duration(seconds: 40)));
+      // What came is what plays next, not pieces from all over.
+      expect(whole - got, lessThanOrEqualTo(8 * mib));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,
+  );
+
   test('version', () {
     expect(KinoraEngine.version(), contains('libtorrent 2.'));
   }, skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false);

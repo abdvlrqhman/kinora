@@ -5,8 +5,9 @@
 // - alert thread: drains libtorrent alerts, keeps a cached JSON status per
 //   torrent and a per-piece "have" bitfield, wakes stream readers.
 // - accept thread + one thread per HTTP connection (bounded): a connection
-//   moves a window of piece deadlines along the read position (time-critical
-//   picker), waits for each piece, then reads it straight from disk.
+//   keeps a small window of piece deadlines on the first piece missing past
+//   the read position (time-critical picker), waits for each piece, then
+//   reads it straight from disk.
 #include "kinora_engine.h"
 
 #if defined(_WIN32)
@@ -125,6 +126,25 @@ std::int64_t sock_send(int fd, const char* data, std::size_t len) {
 #endif
 }
 
+// Sends what fits now, without waiting for room for the rest (Winsock has no
+// such flag: a small piece, after sock_writable, goes straight through).
+std::int64_t sock_send_some(int fd, const char* data, std::size_t len) {
+#if defined(_WIN32)
+  return sock_send(fd, data, std::min<std::size_t>(len, 16 * 1024));
+#else
+  return ::send(fd, data, len, KN_SEND_FLAGS | MSG_DONTWAIT);
+#endif
+}
+
+// sock_send_some found no room.
+bool would_block() {
+#if defined(_WIN32)
+  return false;
+#else
+  return errno == EAGAIN || errno == EWOULDBLOCK;
+#endif
+}
+
 std::int64_t sock_recv(int fd, char* buf, std::size_t len) {
 #if defined(_WIN32)
   return ::recv(KN_SOCK(fd), buf, static_cast<int>(len), 0);
@@ -171,6 +191,17 @@ int sock_wait(int fd, int ms) {
 #else
   pollfd p{fd, POLLIN, 0};
   return ::poll(&p, 1, ms);
+#endif
+}
+
+// Waits up to `ms` until `fd` takes more data.
+bool sock_writable(int fd, int ms) {
+#if defined(_WIN32)
+  WSAPOLLFD p{KN_SOCK(fd), POLLWRNORM, 0};
+  return ::WSAPoll(&p, 1, ms) != 0;
+#else
+  pollfd p{fd, POLLOUT, 0};
+  return ::poll(&p, 1, ms) != 0;
 #endif
 }
 
@@ -248,6 +279,16 @@ constexpr int kMaxClients = 24;
 constexpr std::size_t kMaxEvents = 2000;
 constexpr std::int64_t kMinReadahead = 24ll << 20;
 constexpr std::int64_t kMaxReadahead = 384ll << 20;
+// Asked for first, together, from the first missing piece on. Kept small:
+// libtorrent takes equally urgent pieces in no order, so a wide stretch fills
+// up everywhere but where the player waits.
+constexpr std::int64_t kUrgent = 4ll << 20;
+// What comes after it, when something earlier in the file is missing (a
+// resume): this much soon, the rest of the read-ahead later. Both before the
+// default 4, and below the 7 of urgent pieces.
+constexpr std::int64_t kNext = 8ll << 20;
+constexpr lt::download_priority_t kSoon{6};
+constexpr lt::download_priority_t kLater{5};
 
 // ---------------------------------------------------------------- helpers --
 
@@ -819,6 +860,12 @@ void apply_config(lt::settings_pack& sp, const lt::bdecode_node& c, bool initial
     sp.set_int(lt::settings_pack::handshake_timeout, 10);
     sp.set_int(lt::settings_pack::piece_timeout, 10);
     sp.set_int(lt::settings_pack::request_queue_time, 3);
+    // A piece waits for its last block. When a peer sends nothing for 3 s
+    // (default 60) and only its block is missing, another peer is asked: one
+    // slow peer among many held up every piece the player waited for.
+    sp.set_int(lt::settings_pack::request_timeout, 3);
+    // By priority from the first piece on (the default picks 4 at random).
+    sp.set_int(lt::settings_pack::initial_picker_threshold, 0);
     // A peer whose first connection failed is tried again after 15 s (not
     // 60): with few peers, waiting a minute is a minute of black screen.
     sp.set_int(lt::settings_pack::min_reconnect_time, 15);
@@ -977,7 +1024,7 @@ bool parse_range(const std::string& value, std::int64_t size, std::int64_t& star
 struct Window {
   int first = -1;
   int last = -1;
-  // The stretch after the deadlines, at top priority (-1: none).
+  // The stretch after the deadlines, at raised priority (-1: none).
   int band_first = -1;
   int band_last = -1;
   std::uint32_t epoch = 0;
@@ -1021,7 +1068,8 @@ void clear_window(kn_session* s, const Route& r, Window& w) {
   w = Window{};
 }
 
-// Moves this connection's deadline window so it starts at `piece`.
+// Moves this connection's window to the first piece missing from `piece` on:
+// a few urgent pieces (deadlines), and the stretch after them.
 void move_window(kn_session* s, const Route& r, Window& w, int piece) {
   lt::torrent_handle h;
   std::vector<std::uint8_t> have;
@@ -1036,49 +1084,59 @@ void move_window(kn_session* s, const Route& r, Window& w, int piece) {
     plen = it->second.piece_len;
     epoch = it->second.window_epoch;
   }
+  auto missing = [&have](int p) {
+    return p >= 0 && p < static_cast<int>(have.size()) && !have[static_cast<std::size_t>(p)];
+  };
+  auto pieces = [plen](std::int64_t bytes) {
+    return static_cast<int>(std::max<std::int64_t>(1, (bytes + plen - 1) / plen));
+  };
+  int file_first = static_cast<int>(r.file_offset / plen);
   int file_last = static_cast<int>((r.file_offset + std::max<std::int64_t>(r.size, 1) - 1) / plen);
   int count = static_cast<int>(std::clamp<std::int64_t>(r.readahead / plen, 4, 512));
+  // As far as the window goes ahead of the player: two read-aheads.
+  int reach = std::min(file_last, piece + 2 * count - 1);
+  int urgent = pieces(kUrgent);
   int first = piece;
-  int last = std::min(file_last, piece + count - 1);
+  while (first <= reach && !missing(first)) ++first;
+  int last = std::min(reach, first + urgent - 1);
   auto now = steady::now();
-  bool fresh = w.first < 0 || first < w.first || first - w.first >= std::max(1, count / 8) ||
+  bool fresh = w.first < 0 || first < w.first || first - w.first >= std::max(1, urgent / 8) ||
                now - w.issued > 2s || w.epoch != epoch;
   if (!fresh) return;
   int step = r.bitrate > 0
                  ? static_cast<int>(std::clamp<std::int64_t>(
                        static_cast<std::int64_t>(plen) * 1000 / r.bitrate, 20, 3000))
                  : 150;
+  // In-order mode goes on after the urgent pieces by itself, but from the
+  // file's first missing piece: on a resume, the part already watched. Then
+  // it's off, and what comes next goes first by priority: soon, later, then
+  // the rest (with a season pack's other downloads).
+  bool gap = false;
+  for (int p = file_first; p < first && !gap; ++p) gap = missing(p);
+  int band_first = last + 1;
+  int band_last = gap ? reach : last;
+  int soon = last + pieces(kNext);
   try {
-    if (w.first >= 0) {
-      for (int p = w.first; p <= w.last; ++p) {
-        if ((p < first || p > last) && p < static_cast<int>(have.size()) &&
-            !have[static_cast<std::size_t>(p)]) {
-          h.reset_piece_deadline(lt::piece_index_t{p});
-        }
-      }
+    for (int p = w.first; p >= 0 && p <= w.last; ++p) {
+      if ((p < first || p > last) && missing(p)) h.reset_piece_deadline(lt::piece_index_t{p});
     }
     for (int p = first; p <= last; ++p) {
-      if (p < static_cast<int>(have.size()) && !have[static_cast<std::size_t>(p)]) {
-        h.set_piece_deadline(lt::piece_index_t{p}, (p - first) * step);
-      }
+      if (missing(p)) h.set_piece_deadline(lt::piece_index_t{p}, (p - first) * step);
     }
-    // The stretch after the deadlines comes next. In-order mode alone would
-    // fill from the file's first missing piece: on a resume, the part
-    // already watched. Top-priority pieces go before that scan, and other
-    // files (a season pack's downloads) keep their turn after them.
-    int band_first = last + 1;
-    int band_last = std::min(file_last, last + count);
     unband(h, have, w.band_first, w.band_last, first, band_last);
     for (int p = band_first; p <= band_last; ++p) {
-      if (p < static_cast<int>(have.size()) && !have[static_cast<std::size_t>(p)]) {
-        h.piece_priority(lt::piece_index_t{p}, lt::top_priority);
-      }
+      if (missing(p)) h.piece_priority(lt::piece_index_t{p}, p <= soon ? kSoon : kLater);
     }
-    w.band_first = band_first <= band_last ? band_first : -1;
-    w.band_last = band_last;
+    if (gap) {
+      h.unset_flags(lt::torrent_flags::sequential_download);
+    } else {
+      h.set_flags(lt::torrent_flags::sequential_download);
+    }
   } catch (...) {
     return;  // torrent removed meanwhile
   }
+  w.band_first = band_first <= band_last ? band_first : -1;
+  w.band_last = band_last;
   w.first = first;
   w.last = last;
   w.epoch = epoch;
@@ -1135,6 +1193,32 @@ bool stale_piece(kn_session* s, const Route& r, int piece) {
 std::map<std::string, std::string> headers_of(kn_session* s, const Route& r) {
   std::lock_guard<std::mutex> lk(s->mu);
   return r.headers;
+}
+
+// Sends all of it. A player that has enough (paused, a full buffer) takes no
+// more for a while: the window keeps moving meanwhile, so what comes next is
+// there when it reads on. False when the client left, or took nothing for a
+// minute (it asks again when it wants more).
+bool send_moving(kn_session* s, Route& r, Window& w, int piece, int fd, const char* data,
+                 std::size_t len) {
+  auto give_up = steady::now() + 60s;
+  while (len > 0) {
+    if (s->stopping.load() || r.closed.load()) return false;
+    if (!sock_writable(fd, 500)) {
+      if (!client_alive(fd) || steady::now() > give_up) return false;
+      move_window(s, r, w, piece);
+      continue;
+    }
+    std::int64_t n = sock_send_some(fd, data, len);
+    if (n < 0) {
+      if (interrupted() || would_block()) continue;
+      return false;
+    }
+    data += n;
+    len -= static_cast<std::size_t>(n);
+    give_up = steady::now() + 60s;
+  }
+  return true;
 }
 
 void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Route> r) {
@@ -1225,7 +1309,7 @@ void serve_stream(kn_session* s, int fd, const Request& req, std::shared_ptr<Rou
         ok = false;
         break;
       }
-      if (!send_all(fd, buf.data(), static_cast<std::size_t>(n))) {
+      if (!send_moving(s, *r, w, piece, fd, buf.data(), static_cast<std::size_t>(n))) {
         ok = false;
         break;
       }
@@ -1925,17 +2009,13 @@ char* kn_stream_open(kn_session* s, const char* ih, int32_t file_index, const ui
     }
     route->readahead = std::clamp(route->readahead, kMinReadahead, kMaxReadahead);
 
-    // Container index lives at both ends (MP4 moov, MKV cues): fetch first.
+    // Only the first piece until the player asks (serve_stream): with big
+    // pieces (16 MiB in some season packs) two at each end was 64 MiB before
+    // anything could play. A player that needs the index at the end asks.
     int plen = ti->piece_length();
-    int first = static_cast<int>(route->file_offset / plen);
-    int last = static_cast<int>((route->file_offset + std::max<std::int64_t>(route->size, 1) - 1) / plen);
-    for (int p = first; p <= std::min(first + 1, last); ++p) {
-      if (!h.have_piece(lt::piece_index_t{p})) h.set_piece_deadline(lt::piece_index_t{p}, 0);
-    }
-    for (int p = std::max(first, last - 1); p <= last; ++p) {
-      if (!h.have_piece(lt::piece_index_t{p})) h.set_piece_deadline(lt::piece_index_t{p}, 100);
-    }
-    // Keep buffering while it plays: past the deadline window, download in
+    lt::piece_index_t first{static_cast<int>(route->file_offset / plen)};
+    if (!h.have_piece(first)) h.set_piece_deadline(first, 0);
+    // Keep buffering while it plays: past the urgent pieces, download in
     // order (rarest-first would spend the bandwidth all over the file, and
     // playback would stall at the window's edge).
     h.set_flags(lt::torrent_flags::sequential_download);
