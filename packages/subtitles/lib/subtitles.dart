@@ -52,7 +52,7 @@ export 'src/release.dart'
         SourceFamily,
         parseReleaseName,
         sourceFamilyOf;
-export 'src/rtl.dart' show RtlMarks, fixRtl;
+export 'src/rtl.dart' show RtlMarks, fixRtl, readsRtl, tidyRtl;
 export 'src/search.dart'
     show
         LoadedSubtitle,

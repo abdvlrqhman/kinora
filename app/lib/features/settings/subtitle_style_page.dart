@@ -9,6 +9,7 @@ import '../../ui/widgets/pointer.dart';
 import '../../app/providers.dart';
 import '../../core/settings.dart';
 import '../../ui/tokens.dart';
+import '../player/widgets/subtitle_overlay.dart' show SubtitleLines;
 import 'widgets/settings_ui.dart';
 
 /// Subtitle colors on offer: (ARGB, name).
@@ -385,8 +386,8 @@ class SubtitlePreview extends StatelessWidget {
                               ),
                               child: Align(
                                 alignment: Alignment.bottomCenter,
-                                child: _StyledLines(
-                                  text: text,
+                                child: SubtitleLines(
+                                  lines: lines,
                                   style: style,
                                   fontSize: fontSize,
                                   rtl: rtl,
@@ -405,80 +406,6 @@ class SubtitlePreview extends StatelessWidget {
         );
       },
     );
-  }
-}
-
-// shortcut: mirrors the player's private subtitle line renderer
-// (features/player/widgets/subtitle_overlay.dart); share it once the player
-// exposes one.
-class _StyledLines extends StatelessWidget {
-  const _StyledLines({
-    required this.text,
-    required this.style,
-    required this.fontSize,
-    required this.rtl,
-  });
-
-  final String text;
-  final SubtitleStyle style;
-  final double fontSize;
-  final bool rtl;
-
-  @override
-  Widget build(BuildContext context) {
-    final dir = rtl ? TextDirection.rtl : TextDirection.ltr;
-    final base = TextStyle(
-      fontFamily: KType.text,
-      fontSize: fontSize,
-      height: 1.25,
-      fontWeight: style.bold ? FontWeight.w700 : FontWeight.w600,
-      fontVariations: [FontVariation.weight(style.bold ? 700 : 600)],
-      color: Color(style.color),
-      shadows: style.outline
-          ? const [Shadow(blurRadius: 4, color: Color(0xCC000000))]
-          : null,
-    );
-    Widget label = Stack(
-      children: [
-        if (style.outline)
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            textDirection: dir,
-            style: base.copyWith(
-              color: null,
-              shadows: const [],
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = fontSize * 0.14
-                ..strokeJoin = StrokeJoin.round
-                ..color = const Color(0xE6000000),
-            ),
-          ),
-        Text(
-          text,
-          textAlign: TextAlign.center,
-          textDirection: dir,
-          style: base,
-        ),
-      ],
-    );
-    if (style.backgroundOpacity > 0) {
-      label = DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: style.backgroundOpacity),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: fontSize * 0.4,
-            vertical: fontSize * 0.12,
-          ),
-          child: label,
-        ),
-      );
-    }
-    return label;
   }
 }
 

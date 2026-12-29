@@ -14,7 +14,6 @@ import 'package:subtitles/subtitles.dart';
 
 import '../app/desktop.dart';
 import '../app/providers.dart';
-import '../core/lang.dart';
 import '../core/log.dart';
 import 'background.dart';
 import 'cast_tracker.dart';
@@ -548,9 +547,8 @@ final class CastService extends ChangeNotifier {
         language: language == null ? null : Language.of(language),
       ).text;
       var doc = parseSubtitle(text);
-      if (language != null &&
-          const {'ar', 'he', 'fa', 'ur'}.contains(normalizeLang(language))) {
-        doc = doc.mapText(fixRtl);
+      if (Language.parse(language)?.isRightToLeft ?? false) {
+        doc = doc.mapText((t) => fixRtl(tidyRtl(t)));
       }
       final out = File(
         p.join(

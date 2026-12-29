@@ -329,16 +329,8 @@ void main() {
       expect(hebrew, '{\\an8}\u202Bשלום!\u202C');
       expect(fixRtl(hebrew), hebrew);
     });
-    test('RLM mode and moving pre-reversed punctuation', () {
+    test('RLM mode', () {
       expect(fixRtl('سلام', marks: RtlMarks.rlm), '\u200Fسلام\u200F');
-      expect(
-        fixRtl('.مرحبا بك', moveLeadingPunctuation: true),
-        '\u202Bمرحبا بك.\u202C',
-      );
-      expect(
-        fixRtl('- مرحبا', moveLeadingPunctuation: true),
-        '\u202B- مرحبا\u202C',
-      );
     });
     test('applies to a whole document via mapText (including ASS text)', () {
       final doc = parseSubtitle(

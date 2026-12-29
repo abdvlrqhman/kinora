@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart' show Player;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
+import 'package:subtitles/subtitles.dart' show Language;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../ui/widgets/pointer.dart';
@@ -619,6 +620,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 rightCover: _panel == _Panel.none || _inPip
                     ? 0
                     : SidePanel.coverOf(context),
+                rtl:
+                    Language.parse(
+                      c.subtitles
+                          .where((s) => s.id == c.activeSubtitleId)
+                          .firstOrNull
+                          ?.language,
+                    )?.isRightToLeft ??
+                    false,
               ),
               if (!_inPip) ...[
                 // Gesture layer. The Listener counts fingers for the

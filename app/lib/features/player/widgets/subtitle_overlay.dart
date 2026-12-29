@@ -3,11 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:subtitles/subtitles.dart' show readsRtl, tidyRtl;
 
 import '../../../app/providers.dart';
 import '../../../core/settings.dart';
 import '../../../ui/tokens.dart';
-import '../../../ui/widgets/media.dart';
 
 /// Renders the current subtitle lines with the user's style. Kinora draws
 /// subtitles itself (not libass) so every script, including Arabic and
@@ -19,6 +19,7 @@ class SubtitleOverlay extends ConsumerWidget {
     required this.clearance,
     this.belowCenter = 0,
     this.rightCover = 0,
+    this.rtl = false,
   });
 
   final Player player;
@@ -35,6 +36,9 @@ class SubtitleOverlay extends ConsumerWidget {
   /// they stay readable (and show style changes) while it's open.
   final double rightCover;
 
+  /// The subtitle's language reads right to left (for lines without letters).
+  final bool rtl;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final style = ref.watch(settingsProvider.select((s) => s.subtitleStyle));
@@ -43,7 +47,7 @@ class SubtitleOverlay extends ConsumerWidget {
       initialData: player.state.subtitle,
       builder: (context, snap) {
         final lines = (snap.data ?? const [])
-            .expand((l) => l.split('\n'))
+            .expand((l) => tidyRtl(l).split('\n'))
             .map((l) => l.trim())
             .where((l) => l.isNotEmpty)
             .toList();
@@ -56,7 +60,12 @@ class SubtitleOverlay extends ConsumerWidget {
               clearance,
             );
             Widget text = MediaQuery.withNoTextScaling(
-              child: _Lines(lines: lines, style: style, fontSize: size),
+              child: SubtitleLines(
+                lines: lines,
+                style: style,
+                fontSize: size,
+                rtl: rtl,
+              ),
             );
             // Only where a full line fits (tablets, tall windows): on a
             // landscape phone the gap is a few points, and unreadably small
@@ -86,16 +95,21 @@ class SubtitleOverlay extends ConsumerWidget {
   }
 }
 
-class _Lines extends StatelessWidget {
-  const _Lines({
+/// Subtitle lines in the viewer's style (the player, and the style page's
+/// preview).
+class SubtitleLines extends StatelessWidget {
+  const SubtitleLines({
+    super.key,
     required this.lines,
     required this.style,
     required this.fontSize,
+    this.rtl = false,
   });
 
   final List<String> lines;
   final SubtitleStyle style;
   final double fontSize;
+  final bool rtl;
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +127,9 @@ class _Lines extends StatelessWidget {
     // One Text per line, each with its own direction: an English line under
     // an Arabic one stays left to right.
     Widget line(String text) {
-      final dir = contentDir(text);
+      final dir = readsRtl(text, otherwise: rtl)
+          ? TextDirection.rtl
+          : TextDirection.ltr;
       return Stack(
         children: [
           if (style.outline)
