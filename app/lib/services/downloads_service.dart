@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kinora_engine/kinora_engine.dart';
 import 'package:path/path.dart' as p;
@@ -47,6 +48,13 @@ final class DownloadsService implements DownloadActions {
   /// Pauses Wi-Fi-only downloads once Wi-Fi has been gone for a while.
   Timer? _offWifi;
 
+  /// Network changes are applied one after another (see [_applyNetwork]).
+  Future<void> _networkWork = Future.value();
+
+  /// Counts each download's starts and pauses: a start that waited for the
+  /// torrent's details stops there when another came after it.
+  final _attempts = <String, int>{};
+
   /// Torrents moving into a download's folder: the rows of the same torrent
   /// that start meanwhile take that folder, not the one being left.
   final _movingTo = <String, String>{};
@@ -82,11 +90,11 @@ final class DownloadsService implements DownloadActions {
       (u) => _whileAlive(() => _onHttpUpdate(u)),
     );
     await FileDownloader().start();
-    _net = Connectivity().onConnectivityChanged.listen(_onNetwork);
+    _net = Connectivity().onConnectivityChanged.listen(onNetwork);
     final net = await Connectivity().checkConnectivity();
     // iOS can answer "none" before its network monitor has looked: that's
     // unknown, not "off Wi-Fi" (the first network event says for sure).
-    _onWifi = net.every((r) => r == ConnectivityResult.none) || _isWifi(net);
+    if (net.any((r) => r != ConnectivityResult.none)) _onWifi = _isWifi(net);
     Log.i(
       'downloads',
       'network ${net.map((r) => r.name).join('+')}: '
@@ -115,14 +123,8 @@ final class DownloadsService implements DownloadActions {
             ))
             .get();
     for (final row in active) {
-      if (_settings.wifiOnlyDownloads && !_onWifi) {
-        await _update(
-          row.id,
-          const DownloadsCompanion(
-            state: Value('paused'),
-            error: Value('Waiting for Wi-Fi'),
-          ),
-        );
+      if (_mustWaitForWifi) {
+        await _waitForWifi(row.id);
       } else if (row.infoHash == null) {
         // Killed while finding a version: start over.
         unawaited(_startDownload(row.id, _requestOf(row), row.directory));
@@ -250,14 +252,8 @@ final class DownloadsService implements DownloadActions {
             fileIndex: Value(best.fileIndex ?? stream.fileIdx),
           ),
         );
-        if (_settings.wifiOnlyDownloads && !_onWifi) {
-          await _update(
-            id,
-            const DownloadsCompanion(
-              state: Value('paused'),
-              error: Value('Waiting for Wi-Fi'),
-            ),
-          );
+        if (_mustWaitForWifi) {
+          await _waitForWifi(id);
           return;
         }
         final row = await _row(id);
@@ -284,6 +280,7 @@ final class DownloadsService implements DownloadActions {
     final ih = row.infoHash!;
     final owner = _owner(id);
     if (!await _takeTurn(id)) return;
+    final attempt = _attempts.update(id, (n) => n + 1, ifAbsent: () => 1);
     try {
       final engine = _engines.engine;
       final added = _engines.add(
@@ -307,6 +304,7 @@ final class DownloadsService implements DownloadActions {
         added,
         timeout: const Duration(minutes: 3),
       );
+      if (_attempts[id] != attempt) return; // paused or started again
       Log.i(
         'downloads',
         'details for ${_label(row)} in '
@@ -363,6 +361,7 @@ final class DownloadsService implements DownloadActions {
         );
       }
     } on EngineException catch (e) {
+      if (_attempts[id] != attempt) return; // paused or started again
       Log.w('downloads', 'engine: ${e.message}');
       _retire(ih, owner);
       await _fail(
@@ -421,6 +420,7 @@ final class DownloadsService implements DownloadActions {
   Future<void> pause(String downloadId) async {
     final row = await _row(downloadId);
     if (row == null) return;
+    _attempts.update(downloadId, (n) => n + 1, ifAbsent: () => 1);
     if (row.kind == 'http') {
       final task = await FileDownloader().taskForId(downloadId);
       if (task is DownloadTask) await FileDownloader().pause(task);
@@ -446,6 +446,18 @@ final class DownloadsService implements DownloadActions {
   Future<void> resume(String downloadId) async {
     final row = await _row(downloadId);
     if (row == null) return;
+    // Resuming one that says it waits for Wi-Fi was asked about first
+    // (showWifiWaitSheet): that's a yes to mobile data.
+    await _resume(row, mobileData: row.error == 'Waiting for Wi-Fi');
+  }
+
+  Future<void> _resume(DownloadRow row, {bool mobileData = false}) async {
+    final downloadId = row.id;
+    if (row.kind == 'torrent' && !mobileData && _mustWaitForWifi) {
+      await _waitForWifi(downloadId);
+      await _refreshKeepAlive();
+      return;
+    }
     if (row.kind == 'http') {
       final task = await FileDownloader().taskForId(downloadId);
       if (task is DownloadTask && await FileDownloader().resume(task)) {
@@ -671,7 +683,7 @@ final class DownloadsService implements DownloadActions {
       if (free <= 0) break;
       if (r.state != 'queued' || r.error != waitingForTurn) continue;
       free--;
-      unawaited(_whileAlive(() => resume(r.id)));
+      unawaited(_whileAlive(() => _resume(r)));
     }
   }
 
@@ -1071,23 +1083,36 @@ final class DownloadsService implements DownloadActions {
 
   // ------------------------------------------------------------- network --
 
-  Future<void> _onNetwork(List<ConnectivityResult> r) async {
-    final wifi = _isWifi(r);
+  /// Downloads on Wi-Fi only, and there's none.
+  bool get _mustWaitForWifi => _settings.wifiOnlyDownloads && !_onWifi;
+
+  Future<void> _waitForWifi(String id) => _update(
+    id,
+    const DownloadsCompanion(
+      state: Value('paused'),
+      error: Value('Waiting for Wi-Fi'),
+    ),
+  );
+
+  @visibleForTesting
+  void onNetwork(List<ConnectivityResult> r) {
     Log.i('downloads', 'network ${r.map((x) => x.name).join('+')}');
-    if (wifi) {
+    final wifi = _isWifi(r);
+    // On mobile data now: every second would use some of it.
+    if (wifi || r.contains(ConnectivityResult.mobile)) {
       _offWifi?.cancel();
       _offWifi = null;
-      await _setWifi(true);
+      _setWifi(wifi);
     } else if (_onWifi && _offWifi == null) {
       // A Wi-Fi blip (roaming, a VPN reconnecting) doesn't pause anything.
       _offWifi = Timer(const Duration(seconds: 10), () {
         _offWifi = null;
-        unawaited(_whileAlive(() => _setWifi(false)));
+        _setWifi(false);
       });
     }
   }
 
-  Future<void> _setWifi(bool wifi) async {
+  void _setWifi(bool wifi) {
     if (wifi == _onWifi) return;
     _onWifi = wifi;
     Log.i(
@@ -1096,23 +1121,36 @@ final class DownloadsService implements DownloadActions {
           ? 'on Wi-Fi: resuming'
           : 'off Wi-Fi${_settings.wifiOnlyDownloads ? ': pausing (Wi-Fi only)' : ''}',
     );
-    if (!_settings.wifiOnlyDownloads) return;
+    onWifiRuleChanged();
+  }
+
+  /// The network or Settings › Download on Wi-Fi only changed.
+  void onWifiRuleChanged() => _networkWork = _networkWork.then((_) async {
+    try {
+      await _applyNetwork();
+    } on Object catch (e) {
+      if (_alive) Log.w('downloads', 'network change: $e');
+    }
+  });
+
+  Future<void> _applyNetwork() async {
+    if (!_alive) return;
+    final wait = _mustWaitForWifi;
     final rows = await (_db.select(
       _db.downloads,
     )..where((t) => t.kind.equals('torrent'))).get();
     for (final row in rows) {
-      if (!wifi && row.state == 'downloading') {
+      if (wait && row.state == 'downloading') {
         await pause(row.id);
-        await _update(
-          row.id,
-          const DownloadsCompanion(error: Value('Waiting for Wi-Fi')),
-        );
-      } else if (wifi &&
+        await _waitForWifi(row.id);
+      } else if (!wait &&
           row.state == 'paused' &&
           row.error == 'Waiting for Wi-Fi') {
-        await resume(row.id);
+        // (Not one after another: finding a torrent can take minutes.)
+        unawaited(_whileAlive(() => _resume(row)));
       }
     }
+    if (wait) await _refreshKeepAlive();
   }
 
   static bool _isWifi(List<ConnectivityResult> r) =>
@@ -1314,6 +1352,10 @@ final downloadsServiceProvider = Provider<DownloadsService>((ref) {
   ref.listen(
     settingsProvider.select((s) => s.downloadsAtOnce),
     (_, _) => s.onLimitChanged(),
+  );
+  ref.listen(
+    settingsProvider.select((s) => s.wifiOnlyDownloads),
+    (_, _) => s.onWifiRuleChanged(),
   );
   ref.onDispose(s.dispose);
   return s;

@@ -156,3 +156,9 @@ jobs:
           flutter pub get
           # One file at a time: their torrent sessions would compete.
           flutter test --reporter expanded --concurrency=1
+      - name: Test (the app's downloads with this engine)
+        if: matrix.name == 'linux'
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test --reporter expanded test/services/downloads_network_test.dart
