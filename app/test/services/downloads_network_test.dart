@@ -154,14 +154,30 @@ void main() {
     unawaited(service.resume('2'));
     await until([('downloading', null), ('queued', waitingForTurn)]);
     final engines = c.read(engineServiceProvider);
+    // (The engine's status is refreshed twice a second.)
+    Future<void> paused(bool want) async {
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(engines.engine.status(torrent)?.paused, want);
+    }
+
+    // Back before the engine's status says the torrent is paused.
+    service.onNetwork(mobile);
+    while ('${await states()}' != '${[waiting, waiting]}') {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    service.onNetwork(wifi);
+    await until([('downloading', null), ('queued', waitingForTurn)]);
+    await paused(false);
+
     for (var i = 0; i < 2; i++) {
       service.onNetwork(mobile);
       await until([waiting, waiting]);
       expect(engines.isClaimed(torrent), isFalse);
-      expect(engines.engine.status(torrent)?.paused ?? true, isTrue);
+      await paused(true);
       service.onNetwork(wifi);
       await until([('downloading', null), ('queued', waitingForTurn)]);
       expect(engines.claimsOf(torrent), {'dl:1': 0});
+      await paused(false);
     }
     // Off and on again in a hurry ends up where the network did.
     service

@@ -120,9 +120,12 @@ final class EngineService {
             : null,
       ),
     );
-    // Reusing a torrent someone paused (kept stream, paused download).
-    if (engine.status(ih)?.paused ?? false) engine.resume(ih);
-    if (existed) _applyPriorities(ih);
+    if (existed) {
+      // Someone may have paused it (kept stream, paused download). Not asked
+      // first: for half a second after a pause, status() still says it runs.
+      engine.resume(ih);
+      _applyPriorities(ih);
+    }
     return ih;
   }
 
