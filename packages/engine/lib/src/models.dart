@@ -21,6 +21,7 @@ final class EngineConfig {
     this.listenPort = 0,
     this.userAgent,
     this.dht,
+    this.dhtBootstrapNodes,
     this.lsd,
     this.upnp,
     this.natpmp,
@@ -50,6 +51,9 @@ final class EngineConfig {
   /// Peer discovery and transport toggles (all on by default).
   final bool? dht, lsd, upnp, natpmp, utp;
 
+  /// First DHT nodes to ask, as `host:port,host:port` (tests).
+  final String? dhtBootstrapNodes;
+
   /// Global connection cap.
   final int? connectionsLimit;
 
@@ -76,6 +80,7 @@ final class EngineConfig {
     'listen_port': listenPort,
     'user_agent': userAgent,
     'dht': dht,
+    'dht_bootstrap_nodes': dhtBootstrapNodes,
     'lsd': lsd,
     'upnp': upnp,
     'natpmp': natpmp,

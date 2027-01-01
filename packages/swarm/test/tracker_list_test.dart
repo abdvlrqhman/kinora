@@ -102,6 +102,16 @@ void main() {
     },
   );
 
+  test('known answers at once: the saved list however old, else defaults', () {
+    final l = list((r) async => throw StateError('no network expected'));
+    expect(l.known, defaultTrackers);
+    cache
+      ..createSync(recursive: true)
+      ..writeAsStringSync('udp://cached.example:6969/announce\n')
+      ..setLastModifiedSync(now.subtract(const Duration(days: 90)));
+    expect(l.known, [Uri.parse('udp://cached.example:6969/announce')]);
+  });
+
   test('works without a cache file', () async {
     final l = TrackerList(
       httpClient: MockClient((r) async => http.Response(listText, 200)),

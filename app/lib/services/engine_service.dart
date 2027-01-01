@@ -46,6 +46,9 @@ final class EngineService {
         default:
       }
     });
+    // The torrent that started the engine is added right after this, before
+    // a fresh list can load: without these it had nobody to ask for peers.
+    _trackers = [for (final t in _trackerList.known) t.toString()];
     unawaited(_loadTrackers());
     return e;
   }
@@ -91,15 +94,12 @@ final class EngineService {
     bool forDownload = false,
     String? savePath,
   }) {
-    final magnet = Magnet(
-      infoHash: infoHash,
-      name: name,
-      trackers: [
-        ...{...trackers, ..._trackers},
-      ],
-    );
+    final existed = engine.status(infoHash) != null; // (starts the engine)
+    final all = [
+      ...{...trackers, ..._trackers},
+    ];
+    final magnet = Magnet(infoHash: infoHash, name: name, trackers: all);
     final resume = File('${_paths.resume.path}/$infoHash.fastresume');
-    final existed = engine.status(infoHash) != null;
     final ih = engine.add(
       AddTorrent.magnet(
         magnet.toUri().toString(),
@@ -110,6 +110,8 @@ final class EngineService {
         // folder: the engine follows it to today's.)
         resumePath: resume.existsSync() ? resume.path : null,
         name: name,
+        // (A resume file is used instead of the magnet, trackers included.)
+        trackers: all,
         // Nothing downloads until an owner claims its file (see [claim]).
         filePriorities: existed ? null : List.filled(1024, 0),
         // Not sharing while watching: a trickle keeps peers willing to send.

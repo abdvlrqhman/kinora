@@ -633,6 +633,55 @@ void main() {
     skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,
   );
 
+  test(
+    'a torrent added as the session starts is asked about in the DHT',
+    () async {
+      final root = await Directory.systemTemp.createTemp('kinora_dht_');
+      addTearDown(() => root.delete(recursive: true));
+      // The one DHT node there is. It knows nobody, and answers late: the
+      // torrent is there before the session knows any node.
+      // (Not on loopback: the DHT ignores nodes there.)
+      final nets = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      final ip = nets.first.addresses.first;
+      final node = await RawDatagramSocket.bind(ip, 0);
+      addTearDown(node.close);
+      var asked = 0;
+      node.listen((_) {
+        final d = node.receive();
+        if (d == null) return;
+        final q = String.fromCharCodes(d.data);
+        final t = RegExp(r'1:t(\d+):', dotAll: true).firstMatch(q);
+        if (!q.contains('1:y1:q') || t == null) return;
+        if (q.contains('9:get_peers') && q.contains('\xab' * 20)) asked++;
+        final tid = q.substring(t.end, t.end + int.parse(t[1]!));
+        final reply =
+            'd1:rd2:id20:${'N' * 20}5:nodes0:5:token1:xe'
+            '1:t${tid.length}:${tid}1:y1:re';
+        Timer(
+          const Duration(seconds: 1),
+          () => node.send(reply.codeUnits, d.address, d.port),
+        );
+      });
+      final e = KinoraEngine.start(
+        EngineConfig(
+          dhtBootstrapNodes: '${ip.address}:${node.port}',
+          lsd: false,
+          upnp: false,
+          natpmp: false,
+        ),
+      );
+      addTearDown(e.dispose);
+      e.add(
+        AddTorrent.magnet(
+          'magnet:?xt=urn:btih:${'ab' * 20}',
+          savePath: root.path,
+        ),
+      );
+      await _until(() => asked > 0, timeout: const Duration(seconds: 20));
+    },
+    skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false,
+  );
+
   test('version', () {
     expect(KinoraEngine.version(), contains('libtorrent 2.'));
   }, skip: _lib == null ? 'KINORA_ENGINE_LIB not set' : false);

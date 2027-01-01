@@ -92,6 +92,20 @@ final class TrackerList {
   /// `User-Agent` for the download.
   final String userAgent;
 
+  /// What's known without waiting: the cache whatever its age, else
+  /// [defaultTrackers].
+  List<Uri> get known {
+    try {
+      final cached = normalizeTrackers(
+        cacheFile?.readAsLinesSync() ?? const [],
+      );
+      if (cached.isNotEmpty) return cached;
+    } on FileSystemException {
+      // No cache yet.
+    }
+    return defaultTrackers;
+  }
+
   /// The tracker list; [forceRefresh] skips a fresh cache.
   Future<List<Uri>> load({bool forceRefresh = false}) async {
     final file = cacheFile;

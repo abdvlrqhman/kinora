@@ -789,9 +789,35 @@ void handle_alert(kn_session* s, lt::alert* a) {
   }
 }
 
+std::vector<lt::torrent_handle> all_handles(kn_session* s) {
+  std::lock_guard<std::mutex> lk(s->mu);
+  std::vector<lt::torrent_handle> handles;
+  for (auto& kv : s->torrents) handles.push_back(kv.second.handle);
+  return handles;
+}
+
+// libtorrent asks the DHT once when a torrent starts, then every 15 minutes.
+// A torrent added as the session starts asks before the DHT knows any node,
+// gets nothing, and sat there without peers: ask again until it has some.
+void ask_dht_again(kn_session* s) {
+  if (!s->ses->is_dht_running()) return;
+  for (auto& h : all_handles(s)) {
+    try {
+      lt::torrent_status st = h.status({});
+      bool wants = !st.has_metadata || !st.is_finished;
+      if (wants && st.list_peers == 0 && !(st.flags & lt::torrent_flags::paused)) {
+        h.force_dht_announce();
+      }
+    } catch (...) {
+      // Removed meanwhile.
+    }
+  }
+}
+
 void alert_loop(kn_session* s) {
   auto last_update = steady::now() - 10s;
   auto last_resume = steady::now();
+  auto last_dht = steady::now();
   std::vector<lt::alert*> alerts;
   while (!s->stopping.load()) try {
     s->ses->wait_for_alert(250ms);
@@ -809,14 +835,13 @@ void alert_loop(kn_session* s) {
       s->ses->post_torrent_updates();
       last_update = now;
     }
+    if (now - last_dht >= 5s) {
+      last_dht = now;
+      ask_dht_again(s);
+    }
     if (now - last_resume >= 30s) {
       last_resume = now;
-      std::vector<lt::torrent_handle> handles;
-      {
-        std::lock_guard<std::mutex> lk(s->mu);
-        for (auto& kv : s->torrents) handles.push_back(kv.second.handle);
-      }
-      for (auto& h : handles) {
+      for (auto& h : all_handles(s)) {
         try {
           if (h.need_save_resume_data()) request_resume(s, h, true);
         } catch (...) {
