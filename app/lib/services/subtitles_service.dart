@@ -189,8 +189,17 @@ final videoSubtitlesProvider = FutureProvider.autoDispose
       final search = await ref.watch(subtitleSearchProvider.future);
       final langs = ref.read(settingsProvider).subtitleLanguages;
       if (search == null || langs.isEmpty) return null;
-      return search.searchAll(_query(video, langs));
+      final soFar = ref.read(_subtitlesSoFar);
+      ref.onDispose(() => soFar.remove(video));
+      late SubtitleSearchUpdate last;
+      await for (final u in search.search(_query(video, langs))) {
+        soFar[video] = last = u;
+      }
+      return last;
     });
+
+/// What the searches still running have found.
+final _subtitlesSoFar = Provider((ref) => <VideoRef, SubtitleSearchUpdate>{});
 
 SubtitleQuery _query(VideoRef v, List<String> langs) {
   final isEp = v.season != null && v.episode != null;
@@ -211,7 +220,14 @@ SubtitleQuery _query(VideoRef v, List<String> langs) {
 /// language among this video's subtitles.
 final subtitleFitOverride = subtitleFitProvider.overrideWith(
   (ref) => (video, releaseNames) async {
-    final update = await ref.read(videoSubtitlesProvider(video).future);
+    // A start waits for this: one slow subtitle site doesn't hold it up, or
+    // throw away what the others answered.
+    final update = await ref
+        .read(videoSubtitlesProvider(video).future)
+        .timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => ref.read(_subtitlesSoFar)[video],
+        );
     final search = await ref.read(subtitleSearchProvider.future);
     if (update == null || search == null) return const {};
     final out = <String, Map<String, double>>{};
